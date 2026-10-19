@@ -6,10 +6,12 @@ namespace IdentityService.Controllers;
 [Route("api/[controller]")]
 public class UsersController : ControllerBase
 {
+    private static readonly string[] UserNames = { "Alice", "Bob" };
+
     [HttpGet]
     public IActionResult GetUsers()
     {
-        return Ok(new[] { "Alice", "Bob" });
+        return Ok(UserNames);
     }
 
     [HttpGet("{id}")]

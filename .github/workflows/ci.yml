@@ -1,0 +1,194 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  checks:
+    name: Build, format, analyze and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install .NET 8 SDK
+        id: dotnet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Select the installed .NET 8 SDK
+        env:
+          SDK_VERSION: ${{ steps.dotnet.outputs.dotnet-version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path global.json)) {
+            @{ sdk = @{ version = $env:SDK_VERSION; rollForward = 'latestPatch' } } |
+              ConvertTo-Json -Depth 3 | Set-Content global.json -Encoding utf8
+          }
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { throw 'Could not select the .NET SDK.' }
+      - name: Restore dependencies
+        run: dotnet restore IntraNova.sln
+      - name: Verify formatting
+        run: dotnet format IntraNova.sln --no-restore --verify-no-changes --verbosity minimal
+      - name: Build with .NET analyzers
+        run: >-
+          dotnet build IntraNova.sln --configuration Release --no-restore
+          -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest-recommended
+          -p:TreatWarningsAsErrors=true
+      - name: Run tests when test projects exist
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $testProjects = @(Get-ChildItem -Path . -Filter *.csproj -Recurse |
+            Where-Object { $_.FullName -notmatch '[/\\](bin|obj)[/\\]' } |
+            Where-Object {
+              (Get-Content -LiteralPath $_.FullName -Raw) -match 'Microsoft.NET.Test.Sdk|<IsTestProject>\s*true\s*</IsTestProject>'
+            })
+          if ($testProjects.Count -eq 0) {
+            Write-Output '::warning::No test projects exist. Tests and coverage are explicitly skipped; the >60% coverage requirement is not yet satisfied.'
+            '### Tests: skipped' | Add-Content $env:GITHUB_STEP_SUMMARY
+            'No test projects exist. No coverage result is claimed. Add unit and integration test projects to IntraNova.sln.' | Add-Content $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          dotnet test IntraNova.sln --configuration Release --no-build --no-restore --logger trx --results-directory TestResults
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+          '### Tests: executed' | Add-Content $env:GITHUB_STEP_SUMMARY
+          'Test projects were run. Coverage is not measured or enforced by this workflow yet.' | Add-Content $env:GITHUB_STEP_SUMMARY
+      - name: Validate both Kubernetes overlays
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command kubectl -ErrorAction SilentlyContinue)) { throw 'kubectl is required to validate Kubernetes overlays.' }
+          foreach ($overlay in @('minikube', 'registry')) {
+            $rendered = & kubectl kustomize "k8s/overlays/$overlay"
+            if ($LASTEXITCODE -ne 0 -or -not $rendered) { throw "Kubernetes overlay '$overlay' did not render." }
+            Write-Output "Rendered Kubernetes overlay: $overlay"
+          }
+
+  docker:
+    name: Docker / ${{ matrix.image }}
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: IdentityService
+            image: identity-service
+          - service: SupportService
+            image: support-service
+          - service: ChatService
+            image: chat-service
+          - service: KnowledgeService
+            image: knowledge-service
+          - service: NotificationService
+            image: notification-service
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare lowercase image name
+        id: image
+        shell: pwsh
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SERVICE_IMAGE: ${{ matrix.image }}
+        run: |
+          $image = "ghcr.io/$($env:REPOSITORY.ToLowerInvariant())/$env:SERVICE_IMAGE"
+          "name=$image" | Add-Content $env:GITHUB_OUTPUT
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build images without publishing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          build-args: SERVICE_NAME=${{ matrix.service }}
+          push: false
+          tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  publish:
+    name: Publish / ${{ matrix.image }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: IdentityService
+            image: identity-service
+          - service: SupportService
+            image: support-service
+          - service: ChatService
+            image: chat-service
+          - service: KnowledgeService
+            image: knowledge-service
+          - service: NotificationService
+            image: notification-service
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare lowercase image name
+        id: image
+        shell: pwsh
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SERVICE_IMAGE: ${{ matrix.image }}
+        run: |
+          $image = "ghcr.io/$($env:REPOSITORY.ToLowerInvariant())/$env:SERVICE_IMAGE"
+          "name=$image" | Add-Content $env:GITHUB_OUTPUT
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Sign in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish all checked main images
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          build-args: SERVICE_NAME=${{ matrix.service }}
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
