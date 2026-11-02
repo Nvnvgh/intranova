@@ -1,6 +1,6 @@
 import { createBrowserRouter } from 'react-router-dom';
 
-export function makeRoute<const P extends string[]>(
+export function makePath<const P extends string[]>(
   fn: (params: { [K in P[number]]: string }) => string,
   params: P,
 ) {
@@ -28,22 +28,22 @@ export const paths = {
 
   users: {
     list: 'users',
-    profile: makeRoute(({ userId }) => `users/${userId}`, ['userId']),
+    profile: makePath(({ userId }) => `users/${userId}`, ['userId']),
   },
 
   chats: {
     list: 'chats',
-    chat: makeRoute(({ chatId }) => `chats/${chatId}`, ['chatId']),
+    chat: makePath(({ chatId }) => `chats/${chatId}`, ['chatId']),
   },
 
   tickets: {
     list: 'tickets',
-    ticket: makeRoute(({ ticketId }) => `tickets/${ticketId}`, ['ticketId']),
+    ticket: makePath(({ ticketId }) => `tickets/${ticketId}`, ['ticketId']),
   },
 
   knowledge: {
     docs: 'knowledge-base/docs',
-    doc: makeRoute(({ docId }) => `knowledge-base/docs/${docId}`, ['docId']),
+    doc: makePath(({ docId }) => `knowledge-base/docs/${docId}`, ['docId']),
   },
 };
 
