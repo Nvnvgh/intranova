@@ -1,41 +1,41 @@
-import type { KnowledgeDoc, KnowledgeDocInfo, KnowledgeDocWritable } from '../types';
 import {
-  makeCreateHook,
-  makeReadHook,
-  makeUpdateHook,
-  makeDeleteHook,
-  makeInfiniteListingHook,
-} from '@/lib/crudl-hooks';
-import { queryKeys } from './query-keys';
+  makeCreateListableHook,
+  makeDeleteListableHook,
+  makePaginationHook,
+  makeReadListableHook,
+  makeUpdateListableHook,
+} from '@/lib/hook/listable';
+import type {
+  KnowledgeDoc,
+  KnowledgeDocInfo,
+  KnowledgeDocWritable,
+} from '../types';
+import { apiPaths, queryKeys } from '../api';
 
-const apiPaths = {
-  knowledgeDocs: '/knowledge-docs',
-  knowledgeDoc: (id: string) => `/knowledge-docs/${id}`,
-};
+export const useCreateKnowledgeDoc =
+  makeCreateListableHook<KnowledgeDocWritable>({
+    path: apiPaths.knowledgeDocs,
+    queryKey: queryKeys.knowledgeDocs,
+  });
 
-export const useCreateKnowledgeDoc = makeCreateHook<KnowledgeDocWritable>({
-  path: apiPaths.knowledgeDocs,
-  queryKey: queryKeys.knowledgeDocs,
-});
-
-export const useKnowledgeDoc = makeReadHook<KnowledgeDoc>({
+export const useKnowledgeDoc = makeReadListableHook<KnowledgeDoc>({
   path: apiPaths.knowledgeDoc,
   queryKey: queryKeys.knowledgeDocs,
 });
 
-export const useUpdateKnowledgeDoc = makeUpdateHook<
+export const useUpdateKnowledgeDoc = makeUpdateListableHook<
   Partial<KnowledgeDocWritable>
 >({
   path: apiPaths.knowledgeDoc,
   queryKey: queryKeys.knowledgeDocs,
 });
 
-export const useDeleteKnowledgeDoc = makeDeleteHook({
+export const useDeleteKnowledgeDoc = makeDeleteListableHook({
   path: apiPaths.knowledgeDoc,
   queryKey: queryKeys.knowledgeDocs,
 });
 
-export const useKnowledgeDocs = makeInfiniteListingHook<KnowledgeDocInfo>({
+export const useKnowledgeDocs = makePaginationHook<KnowledgeDocInfo>({
   path: apiPaths.knowledgeDocs,
   queryKey: queryKeys.knowledgeDocs,
 });

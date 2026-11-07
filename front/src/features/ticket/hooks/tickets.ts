@@ -1,39 +1,34 @@
-import type { Ticket, TicketWritable } from '../types';
 import {
-  makeCreateHook,
-  makeReadHook,
-  makeUpdateHook,
-  makeDeleteHook,
-  makeInfiniteListingHook,
-} from '@/lib/crudl-hooks';
-import { queryKeys } from './query-keys';
+  makeCreateListableHook,
+  makeDeleteListableHook,
+  makePaginationHook,
+  makeReadListableHook,
+  makeUpdateListableHook,
+} from '@/lib/hook/listable';
+import type { Ticket, TicketWritable } from '../types';
+import { apiPaths, queryKeys } from '../api';
 
-const apiPaths = {
-  tickets: '/tickets',
-  ticket: (id: string) => `/tickets/${id}`,
-};
-
-export const useCreateTicket = makeCreateHook<TicketWritable>({
+export const useCreateTicket = makeCreateListableHook<TicketWritable>({
   path: apiPaths.tickets,
   queryKey: queryKeys.tickets,
 });
 
-export const useTicket = makeReadHook<Ticket>({
+export const useTicket = makeReadListableHook<Ticket>({
   path: apiPaths.ticket,
   queryKey: queryKeys.tickets,
 });
 
-export const useUpdateTicket = makeUpdateHook<Partial<TicketWritable>>({
+export const useUpdateTicket = makeUpdateListableHook<Partial<TicketWritable>>({
   path: apiPaths.ticket,
   queryKey: queryKeys.tickets,
 });
 
-export const useDeleteTicket = makeDeleteHook({
+export const useDeleteTicket = makeDeleteListableHook({
   path: apiPaths.ticket,
   queryKey: queryKeys.tickets,
 });
 
-export const useTickets = makeInfiniteListingHook<Ticket>({
+export const useTickets = makePaginationHook<Ticket>({
   path: apiPaths.tickets,
   queryKey: queryKeys.tickets,
 });

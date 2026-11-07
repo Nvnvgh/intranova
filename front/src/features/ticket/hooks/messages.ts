@@ -1,59 +1,40 @@
-import type { Message, MessageWritable } from '../types';
 import {
-  makeCreateHook,
-  makeReadHook,
-  makeUpdateHook,
-  makeDeleteHook,
-  makeInfiniteListingHook,
-} from '@/lib/crudl-hooks';
-import { queryKeys } from './query-keys';
+  makeCreateListableHook,
+  makeDeleteListableHook,
+  makePaginationHook,
+  makeReadListableHook,
+  makeUpdateListableHook,
+} from '@/lib/hook/listable';
+import type { Message, MessageWritable } from '../types';
+import { apiPaths, queryKeys, type TicketContext } from '../api';
 
-const apiPaths = {
-  messages: (ticketId: string) => `/tickets/${ticketId}/messages`,
-  message: (ticketId: string, messageId: string) =>
-    `/tickets/${ticketId}/messages/${messageId}`,
-};
-
-export type TicketContext = {
-  ticketId: string;
-};
-
-function getMessagesPath({ ticketId }: TicketContext) {
-  return apiPaths.messages(ticketId);
-}
-
-function getMessagePath(messageId: string, { ticketId }: TicketContext) {
-  return apiPaths.message(ticketId, messageId);
-}
-
-function getQueryKey({ ticketId }: TicketContext) {
-  return queryKeys.ticketMessages(ticketId);
-}
-
-export const useCreateMessage = makeCreateHook<MessageWritable, TicketContext>({
-  path: getMessagesPath,
-  queryKey: getQueryKey,
+export const useCreateMessage = makeCreateListableHook<
+  MessageWritable,
+  TicketContext
+>({
+  path: apiPaths.ticketMessages,
+  queryKey: queryKeys.ticketMessages,
 });
 
-export const useMessage = makeReadHook<Message, TicketContext>({
-  path: getMessagePath,
-  queryKey: getQueryKey,
+export const useMessage = makeReadListableHook<Message, TicketContext>({
+  path: apiPaths.ticketMessage,
+  queryKey: queryKeys.ticketMessages,
 });
 
-export const useUpdateMessage = makeUpdateHook<
+export const useUpdateMessage = makeUpdateListableHook<
   Partial<MessageWritable>,
   TicketContext
 >({
-  path: getMessagePath,
-  queryKey: getQueryKey,
+  path: apiPaths.ticketMessage,
+  queryKey: queryKeys.ticketMessages,
 });
 
-export const useDeleteMessage = makeDeleteHook<TicketContext>({
-  path: getMessagePath,
-  queryKey: getQueryKey,
+export const useDeleteMessage = makeDeleteListableHook<TicketContext>({
+  path: apiPaths.ticketMessage,
+  queryKey: queryKeys.ticketMessages,
 });
 
-export const useMessages = makeInfiniteListingHook<Message, TicketContext>({
-  path: getMessagesPath,
-  queryKey: getQueryKey,
+export const useMessages = makePaginationHook<Message, TicketContext>({
+  path: apiPaths.ticketMessages,
+  queryKey: queryKeys.ticketMessages,
 });

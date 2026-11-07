@@ -1,1 +1,1 @@
-export const listingKey = 'listing' as const;
+export const listingKey = '$LIST' as const;
