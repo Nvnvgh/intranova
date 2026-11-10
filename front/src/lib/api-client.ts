@@ -27,7 +27,7 @@ async function httpUpdate<TRes = any, TReq = any>(path: string, data: TReq) {
 }
 
 async function httpPut<TRes = any, TReq = any>(path: string, data: TReq) {
-  const response = await httpClient.put<TRes>(path, data);
+  const response = await httpClient.putForm<TRes>(path, data);
   return response.data;
 }
 
