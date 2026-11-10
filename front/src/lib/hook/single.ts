@@ -76,6 +76,31 @@ export function makeUpdateSingleHook<
     : (context: TContext) => ReturnType<typeof useUpdate>;
 }
 
+export type MakePutSingleHook<TContext> = MakeHookProps<TContext>;
+
+export function makePutSingleHook<TReq, TContext = undefined, TRes = unknown>({
+  path,
+  queryKey,
+}: MakePutSingleHook<TContext>) {
+  function usePut(context: TContext) {
+    const queryClient = useQueryClient();
+    const resolvedUrl = resolvePath(path, context);
+    const resolvedQueryKey = resolveQueryKey(queryKey, context);
+
+    return useMutation({
+      mutationFn: (data: TReq) => apiClient.put<TRes>(resolvedUrl, data),
+      onSuccess: () =>
+        queryClient.invalidateQueries({
+          queryKey: resolvedQueryKey,
+        }),
+    });
+  }
+
+  return usePut as undefined extends TContext
+    ? (context?: TContext) => ReturnType<typeof usePut>
+    : (context: TContext) => ReturnType<typeof usePut>;
+}
+
 export type MakeDeleteSingleHook<TContext> = MakeHookProps<TContext>;
 
 export function makeDeleteSingleHook<TContext = undefined, TRes = unknown>({

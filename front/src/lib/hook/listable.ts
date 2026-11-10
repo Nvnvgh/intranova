@@ -92,6 +92,37 @@ export function makeUpdateListableHook<
     : (identifier: string, context: TContext) => ReturnType<typeof useUpdate>;
 }
 
+export type MakePutListableHook<TContext> = MakeIdentityHookProps<TContext>;
+
+export function makePutListableHook<
+  TReq,
+  TContext = undefined,
+  TRes = unknown,
+>({ path, queryKey }: MakePutListableHook<TContext>) {
+  function usePut(identifier: string, context: TContext) {
+    const queryClient = useQueryClient();
+    const resolvedUrl = path(identifier, context);
+    const resolvedQueryKey = resolveQueryKey(queryKey, context);
+
+    return useMutation({
+      mutationFn: (data: TReq) => apiClient.put<TRes>(resolvedUrl, data),
+      onSuccess: () =>
+        Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: [...resolvedQueryKey, listingKey],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: [...resolvedQueryKey, identifier],
+          }),
+        ]),
+    });
+  }
+
+  return usePut as undefined extends TContext
+    ? (identifier: string, context?: TContext) => ReturnType<typeof usePut>
+    : (identifier: string, context: TContext) => ReturnType<typeof usePut>;
+}
+
 export type MakeDeleteListableHook<TContext> = MakeIdentityHookProps<TContext>;
 
 export function makeDeleteListableHook<TContext = undefined, TRes = unknown>({
