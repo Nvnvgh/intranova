@@ -9,6 +9,7 @@ public static class WebApplicationDefaults
     {
         // Api controllers
         builder.Services.AddControllers();
+        builder.Services.AddProblemDetails();
 
         // Swagger
         builder.Services.AddEndpointsApiExplorer();
@@ -24,8 +25,16 @@ public static class WebApplicationDefaults
         //     tags: new[] { "ready" })
     }
 
-    public static void ConfigureApplication(WebApplication app)
+    public static void ConfigureApplication(WebApplication app, bool useAuthentication = false)
     {
+        app.UseExceptionHandler();
+        if (useAuthentication)
+        {
+            app.UseStatusCodePages();
+            app.UseAuthentication();
+            app.UseAuthorization();
+        }
+
         // Liveness: execute no dependency checks.
         app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
 

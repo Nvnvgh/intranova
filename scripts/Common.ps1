@@ -84,6 +84,13 @@ function ConvertTo-Base64([string] $Value) {
     return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Value))
 }
 
+function New-PostgresConnectionString([hashtable] $Values, [string] $Server, [int] $Port = 5432) {
+    $parts = foreach ($key in @('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD')) {
+        '"' + $Values[$key].Replace('"', '""') + '"'
+    }
+    return 'Host={0};Port={1};Database={2};Username={3};Password={4}' -f $Server, $Port, $parts[0], $parts[1], $parts[2]
+}
+
 function New-SecretObject([string] $Name, [hashtable] $Values, [string] $Type = 'Opaque') {
     $data = @{}
     foreach ($key in $Values.Keys) { $data[$key] = ConvertTo-Base64 ([string]$Values[$key]) }

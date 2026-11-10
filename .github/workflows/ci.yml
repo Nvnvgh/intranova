@@ -23,6 +23,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: intranova_test
+          POSTGRES_USER: intranova_test
+          POSTGRES_PASSWORD: intranova-ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U intranova_test -d intranova_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
       rabbitmq:
         image: rabbitmq:4-management
         env:
@@ -70,6 +82,7 @@ jobs:
           -p:TreatWarningsAsErrors=true
       - name: Run tests when test projects exist
         env:
+          ConnectionStrings__Postgres: Host=127.0.0.1;Port=${{ job.services.postgres.ports['5432'] }};Database=intranova_test;Username=intranova_test;Password=intranova-ci-${{ github.run_id }}-${{ github.run_attempt }}
           RabbitMq__Host: 127.0.0.1
           RabbitMq__Port: ${{ job.services.rabbitmq.ports['5672'] }}
           RabbitMq__VirtualHost: intranova-test
@@ -102,9 +115,31 @@ jobs:
             Write-Output "Rendered Kubernetes overlay: $overlay"
           }
 
+  frontend:
+    name: Frontend lint and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: front
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: front/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
   docker:
     name: Docker / ${{ matrix.image }}
-    needs: checks
+    needs: [checks, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

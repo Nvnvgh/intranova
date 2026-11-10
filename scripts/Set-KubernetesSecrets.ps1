@@ -23,12 +23,7 @@ $rabbitmq = New-SecretObject 'intranova-rabbitmq' @{
 # Check both before changing either. A different password must not strand a persistent volume.
 Assert-InitialCredentialsUnchanged $postgres $Context
 Assert-InitialCredentialsUnchanged $rabbitmq $Context
-function Quote-ConnectionValue([string] $Value) { return '"' + $Value.Replace('"', '""') + '"' }
-$connection = 'Host=postgres;Port=5432;Database={0};Username={1};Password={2}' -f @(
-    (Quote-ConnectionValue $values['POSTGRES_DB'])
-    (Quote-ConnectionValue $values['POSTGRES_USER'])
-    (Quote-ConnectionValue $values['POSTGRES_PASSWORD'])
-)
+$connection = New-PostgresConnectionString $values 'postgres'
 $app = New-SecretObject 'intranova-app' @{
     ConnectionStrings__Postgres = $connection
     RabbitMq__Username = $values['RABBITMQ_USERNAME']

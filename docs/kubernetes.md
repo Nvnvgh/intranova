@@ -103,7 +103,7 @@ kubectl --context intranova -n intranova port-forward service/identity-service 8
 Оставьте терминал открытым. Доступны адреса:
 
 - [Проверка работы приложения](http://localhost:8081/health/live).
-- [Тестовый список пользователей](http://localhost:8081/api/users).
+- `POST /api/auth/register`, `POST /api/auth/login` и `GET /api/users/me`. Для запроса `GET /api/users/me` передайте JWT в заголовке `Authorization: Bearer <token>`.
 
 Для доступа к другому приложению замените имя Service и локальный порт:
 
@@ -116,6 +116,18 @@ kubectl --context intranova -n intranova port-forward service/identity-service 8
 | `knowledge-service` | 8085 | 80 |
 
 Для каждого нужного приложения используется отдельный процесс `port-forward`. Нажатие `Ctrl+C` завершает перенаправление; сервисы в кластере продолжают работать.
+
+Чтобы создать первого оператора в minikube, сохраните файл `operator.env` рядом с `local.env` вне репозитория. Укажите в нём `BootstrapOperator__Username` и `BootstrapOperator__Password` в формате `ключ=значение`. Затем примените секрет и перезапустите IdentityService:
+
+```powershell
+kubectl --context intranova -n intranova create secret generic intranova-bootstrap-operator `
+  --from-env-file=..\.intranova-secrets\operator.env --dry-run=client -o yaml |
+  kubectl --context intranova -n intranova apply --server-side -f -
+kubectl --context intranova -n intranova rollout restart deployment/identity-service
+kubectl --context intranova -n intranova rollout status deployment/identity-service
+```
+
+После создания оператор хранится в PostgreSQL. Swagger доступен при [локальном запуске в режиме Development](sprint-2.md), а через `port-forward` к кластеру используйте HTTP-клиент.
 
 Для панели RabbitMQ:
 

@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../src/IdentityService/IdentityService.csproj" />
     <ProjectReference Include="../../src/SupportService/SupportService.csproj" />
     <ProjectReference Include="../../src/NotificationService/NotificationService.csproj" />
   </ItemGroup>

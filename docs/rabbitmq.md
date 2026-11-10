@@ -8,7 +8,7 @@
 
 ## Локальная проверка
 
-В PowerShell из корня репозитория запустите отдельный тестовый RabbitMQ. Порт `5673` позволяет запустить проверку рядом с обычным брокером на `5672`.
+В PowerShell из корня репозитория запустите отдельные тестовые PostgreSQL и RabbitMQ. Порты `5433` и `5673` позволяют выполнить проверку рядом с экземплярами для разработки.
 
 ```powershell
 $env:RabbitMq__Host = '127.0.0.1'
@@ -16,6 +16,13 @@ $env:RabbitMq__Port = '5673'
 $env:RabbitMq__VirtualHost = 'intranova-test'
 $env:RabbitMq__Username = 'intranova-test'
 $env:RabbitMq__Password = [guid]::NewGuid().ToString('N')
+$testDbPassword = [guid]::NewGuid().ToString('N')
+$env:ConnectionStrings__Postgres = "Host=127.0.0.1;Port=5433;Database=intranova_test;Username=intranova_test;Password=$testDbPassword"
+
+docker run --rm -d --name intranova-postgres-test `
+  --publish 127.0.0.1:5433:5432 `
+  --env POSTGRES_DB=intranova_test --env POSTGRES_USER=intranova_test `
+  --env "POSTGRES_PASSWORD=$testDbPassword" postgres:17
 
 docker run --rm -d --name intranova-rabbitmq-test `
   --publish "127.0.0.1:$($env:RabbitMq__Port):5672" `
@@ -25,12 +32,20 @@ docker run --rm -d --name intranova-rabbitmq-test `
   rabbitmq:4-management
 ```
 
-Когда `docker exec --user rabbitmq intranova-rabbitmq-test rabbitmq-diagnostics -q check_running` завершится успешно, выполните в том же окне:
+Дождитесь готовности обеих зависимостей:
+
+```powershell
+docker exec intranova-postgres-test pg_isready -h 127.0.0.1 -U intranova_test -d intranova_test
+docker exec --user rabbitmq intranova-rabbitmq-test rabbitmq-diagnostics -q check_running
+```
+
+Затем запустите тесты в том же окне:
 
 ```powershell
 dotnet test IntraNova.sln
-docker stop intranova-rabbitmq-test
-Remove-Item Env:RabbitMq__Host, Env:RabbitMq__Port, Env:RabbitMq__VirtualHost, Env:RabbitMq__Username, Env:RabbitMq__Password
+docker stop intranova-rabbitmq-test intranova-postgres-test
+Remove-Item Env:RabbitMq__Host, Env:RabbitMq__Port, Env:RabbitMq__VirtualHost, Env:RabbitMq__Username, Env:RabbitMq__Password, Env:ConnectionStrings__Postgres
+Remove-Variable testDbPassword
 ```
 
 GitHub Actions поднимает отдельный RabbitMQ на время тестов. Для него используются тестовые учётные данные, заданные в CI.
