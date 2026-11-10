@@ -4,7 +4,10 @@ FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 
 ARG SERVICE_NAME
-RUN test -n "$SERVICE_NAME"
+RUN case "$SERVICE_NAME" in \
+    IdentityService|SupportService|ChatService|KnowledgeService|NotificationService) ;; \
+    *) echo "SERVICE_NAME must identify an IntraNova service." >&2; exit 1 ;; \
+    esac
 
 COPY . .
 
@@ -19,11 +22,15 @@ RUN dotnet publish "src/${SERVICE_NAME}/${SERVICE_NAME}.csproj" \
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
 
-ENV ASPNETCORE_HTTP_PORTS=8080
+ARG SERVICE_NAME
+ENV SERVICE_DLL="${SERVICE_NAME}.dll" \
+    ASPNETCORE_URLS=http://0.0.0.0:80 \
+    ASPNETCORE_HTTP_PORTS=80
 
 COPY --from=build /app/publish/ ./
+RUN test -f "$SERVICE_DLL"
 
-EXPOSE 8080
+EXPOSE 80
 USER $APP_UID
 
-ENTRYPOINT ["dotnet", "\"$SERVICE_NAME.dll\""]
+ENTRYPOINT ["sh", "-c", "exec dotnet \"$SERVICE_DLL\""]

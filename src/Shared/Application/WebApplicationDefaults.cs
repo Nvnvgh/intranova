@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
-namespace Shared.Application;
+namespace IntraNova.Common.Application;
 
 public static class WebApplicationDefaults
 {

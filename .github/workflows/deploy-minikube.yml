@@ -1,0 +1,127 @@
+name: Deploy to local minikube
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Full 40-character commit SHA from a successful main CI run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-minikube
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Verify trusted commit and successful CI
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.validate.outputs.sha }}
+      image_prefix: ${{ steps.validate.outputs.image_prefix }}
+    steps:
+      # Validate on a GitHub-hosted runner before allocating the privileged local runner.
+      - name: Validate image SHA against successful main CI
+        id: validate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REQUESTED_SHA: ${{ inputs.image_tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:REQUESTED_SHA -cnotmatch '^[0-9a-fA-F]{40}$') {
+            throw 'image_tag must contain exactly 40 hexadecimal characters.'
+          }
+          $sha = $env:REQUESTED_SHA.ToLowerInvariant()
+          $repositoryJson = & gh api "repos/$env:GH_REPO"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the repository.' }
+          $repository = $repositoryJson | ConvertFrom-Json
+          if ($repository.default_branch -ne 'main') { throw 'This workflow only supports main as the default branch.' }
+          $runsJson = & gh api "repos/$env:GH_REPO/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main&status=success&per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect CI runs.' }
+          $runs = ($runsJson | ConvertFrom-Json).workflow_runs
+          $successfulRun = @($runs | Where-Object {
+            $_.head_sha -eq $sha -and $_.head_branch -eq 'main' -and
+            $_.event -eq 'push' -and $_.status -eq 'completed' -and
+            $_.conclusion -eq 'success' -and $_.head_repository.full_name -eq $env:GH_REPO
+          })
+          if ($successfulRun.Count -eq 0) {
+            throw 'No successful complete CI push run on main exists for this image SHA.'
+          }
+          $comparisonJson = & gh api "repos/$env:GH_REPO/compare/${sha}...main"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify main ancestry.' }
+          $comparison = $comparisonJson | ConvertFrom-Json
+          if ($comparison.status -notin @('ahead', 'identical')) {
+            throw 'The requested commit must belong to the current main history.'
+          }
+          "sha=$sha" | Add-Content $env:GITHUB_OUTPUT
+          "image_prefix=ghcr.io/$($env:GH_REPO.ToLowerInvariant())" | Add-Content $env:GITHUB_OUTPUT
+          "Validated main commit: $sha" | Add-Content $env:GITHUB_STEP_SUMMARY
+
+  deploy:
+    name: Deploy verified images to local minikube
+    needs: validate
+    if: github.ref == 'refs/heads/main' && needs.validate.result == 'success'
+    runs-on: [self-hosted, Windows, X64, intranova-minikube]
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out exactly the validated commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+          clean: true
+      - name: Verify PowerShell and local tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 or newer is required.' }
+          foreach ($command in @('kubectl', 'minikube')) {
+            if (-not (Get-Command $command -ErrorAction SilentlyContinue)) { throw "Missing required tool: $command" }
+          }
+          minikube status --profile intranova
+          if ($LASTEXITCODE -ne 0) { throw 'The intranova minikube profile must be running before deployment.' }
+      - name: Apply secrets and deploy commit-tagged images
+        env:
+          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          RABBITMQ_USERNAME: ${{ secrets.RABBITMQ_USERNAME }}
+          RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
+          JWT_SIGNING_KEY: ${{ secrets.JWT_SIGNING_KEY }}
+          GHCR_READ_USER: ${{ secrets.GHCR_READ_USER }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          VERIFIED_SHA: ${{ needs.validate.outputs.sha }}
+          IMAGE_PREFIX: ${{ needs.validate.outputs.image_prefix }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $secretNames = @('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD',
+            'RABBITMQ_USERNAME', 'RABBITMQ_PASSWORD', 'JWT_SIGNING_KEY',
+            'GHCR_READ_USER', 'GHCR_READ_TOKEN')
+          try {
+            foreach ($name in $secretNames) {
+              if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+                throw "Required repository secret is missing: $name"
+              }
+            }
+            ./scripts/Set-KubernetesSecrets.ps1 -FromEnvironment -Context intranova
+            ./scripts/Set-RegistrySecret.ps1 -Context intranova
+            ./scripts/Deploy-Kubernetes.ps1 -Context intranova -ImagePrefix $env:IMAGE_PREFIX -ImageTag $env:VERIFIED_SHA -UseRegistrySecret
+            ./scripts/Test-Kubernetes.ps1 -Context intranova
+          }
+          finally {
+            foreach ($name in $secretNames) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+          }

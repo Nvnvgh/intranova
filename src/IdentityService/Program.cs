@@ -1,4 +1,4 @@
-using Shared.Application;
+using IntraNova.Common.Application;
 
 namespace IdentityService;
 

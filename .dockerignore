@@ -18,6 +18,12 @@
 **/appsettings.*.json
 
 secrets/
+**/*.env
+.github/
+k8s/
+scripts/
+docs/
+passport.md
 **/*.pfx
 **/*.key
 **/*.pem

@@ -38,6 +38,16 @@ ScaffoldingReadMe.txt
 
 # dotenv environment variables file
 .env
+.env.*
+!.env.example
+*.env
+secrets/
+.intranova-secrets/
+*.kubeconfig
+kubeconfig*
+*.pfx
+*.pem
+*.key
 
 # Others
 ~$*
