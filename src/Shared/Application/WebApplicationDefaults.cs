@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace IntraNova.Common.Application;
 
@@ -31,7 +32,14 @@ public static class WebApplicationDefaults
         // Readiness: execute only checks tagged "ready".
         app.MapHealthChecks(
             "/health/ready",
-            new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }
+            new HealthCheckOptions
+            {
+                Predicate = check => check.Tags.Contains("ready"),
+                ResultStatusCodes =
+                {
+                    [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable
+                }
+            }
         );
 
         // Swagger
