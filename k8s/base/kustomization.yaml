@@ -9,6 +9,7 @@ resources:
   - chat-service.yaml
   - knowledge-service.yaml
   - notification-service.yaml
+  - frontend.yaml
   - postgres.yaml
   - rabbitmq.yaml
 # Create intranova-app, intranova-postgres and intranova-rabbitmq separately.

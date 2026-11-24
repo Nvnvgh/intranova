@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getApiError, isApiStatus } from '@/lib/api-client';
 import { ticketApi } from '../api';
-import type { Ticket, TicketAction, TicketWritable } from '../types';
+import type { Ticket, TicketAction, TicketPriority, TicketWritable } from '../types';
 
-type TicketChange =
+export type TicketChange =
   | { type: 'create'; values: TicketWritable }
-  | { type: TicketAction; id: string };
+  | { type: TicketAction; id: string }
+  | { type: 'assign'; id: string; assigneeId: string }
+  | { type: 'deadline'; id: string; priority: TicketPriority };
 
 export type TicketFeedback = {
   scope: 'form' | 'queue';
@@ -23,6 +25,9 @@ function describeListError(error: unknown) {
 function describeChangeError(error: unknown, change: TicketChange): string {
   if (isApiStatus(error, 400) && change.type === 'create') {
     return 'Проверьте тему и описание заявки, затем попробуйте ещё раз.';
+  }
+  if (isApiStatus(error, 400) && change.type === 'assign') {
+    return 'Исполнителем можно назначить только оператора.';
   }
   if (isApiStatus(error, 403)) {
     return 'У вашей учётной записи нет доступа к этому действию.';
@@ -44,8 +49,29 @@ function describeChangeError(error: unknown, change: TicketChange): string {
 const successMessages = {
   create: 'Заявка создана.',
   take: 'Заявка назначена вам.',
+  assign: 'Исполнитель назначен.',
   resolve: 'Заявка отмечена как решённая.',
-} as const;
+  reopen: 'Заявка возвращена в работу.',
+  close: 'Заявка закрыта. Спасибо за подтверждение!',
+  deadline: 'Приоритет и срок обновлены.',
+} as const satisfies Record<TicketChange['type'], string>;
+
+function newIdempotencyKey() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function sendChange(accessToken: string, change: TicketChange, idempotencyKey: string, signal: AbortSignal) {
+  switch (change.type) {
+    case 'create':
+      return ticketApi.create(accessToken, change.values, idempotencyKey, signal);
+    case 'assign':
+      return ticketApi.assign(accessToken, change.id, change.assigneeId, signal);
+    case 'deadline':
+      return ticketApi.changeDeadline(accessToken, change.id, change.priority, signal);
+    default:
+      return ticketApi[change.type](accessToken, change.id, signal);
+  }
+}
 
 export function useTickets(accessToken: string, onUnauthorized: () => void) {
   const [tickets, setTickets] = useState<Ticket[] | null>(null);
@@ -55,6 +81,8 @@ export function useTickets(accessToken: string, onUnauthorized: () => void) {
   const [pendingChange, setPendingChange] = useState<TicketChange | null>(null);
   const listRequest = useRef<AbortController | null>(null);
   const changeRequest = useRef<AbortController | null>(null);
+  // Kept until a creation succeeds, so a retry after a network error cannot create a duplicate.
+  const createKey = useRef(newIdempotencyKey());
 
   const fetchTickets = useCallback(() => {
     listRequest.current?.abort();
@@ -81,11 +109,11 @@ export function useTickets(accessToken: string, onUnauthorized: () => void) {
       });
   }, [accessToken, onUnauthorized]);
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     setLoading(true);
     setListError(null);
     return fetchTickets();
-  };
+  }, [fetchTickets]);
 
   useEffect(() => {
     void fetchTickets();
@@ -105,11 +133,9 @@ export function useTickets(accessToken: string, onUnauthorized: () => void) {
     setFeedback(null);
 
     try {
-      const ticket =
-        change.type === 'create'
-          ? await ticketApi.create(accessToken, change.values, controller.signal)
-          : await ticketApi[change.type](accessToken, change.id, controller.signal);
+      const ticket = await sendChange(accessToken, change, createKey.current, controller.signal);
       if (controller.signal.aborted) return false;
+      if (change.type === 'create') createKey.current = newIdempotencyKey();
 
       setTickets((current) => {
         if (current?.some(({ id }) => id === ticket.id)) {

@@ -20,6 +20,8 @@ export default defineConfig(({ mode }) => {
           env.INTRANOVA_IDENTITY_URL || 'http://127.0.0.1:8081',
         '^/api/tickets(?:[/?]|$)':
           env.INTRANOVA_SUPPORT_URL || 'http://127.0.0.1:8082',
+        '^/api/notifications(?:[/?]|$)':
+          env.INTRANOVA_NOTIFICATION_URL || 'http://127.0.0.1:8083',
       },
     },
   };

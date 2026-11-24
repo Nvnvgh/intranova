@@ -32,6 +32,27 @@ services:
       timeout: 5s
       retries: 5
 
+  # Optional observability for local runs: docker compose --profile monitoring up -d
+  # Then start services with $env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4317'.
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    profiles: [monitoring]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4317:4317"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: [monitoring]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./monitoring/prometheus-local.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
 volumes:
   postgres_data:
   rabbitmq_data:

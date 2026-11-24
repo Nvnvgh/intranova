@@ -1,5 +1,13 @@
+using System.Diagnostics;
+using IntraNova.Common.Observability;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
+using Prometheus;
+using Serilog;
 
 namespace IntraNova.Common.Application;
 
@@ -7,30 +15,46 @@ public static class WebApplicationDefaults
 {
     public static void ConfigureBuilder(WebApplicationBuilder builder)
     {
+        builder.AddIntraNovaObservability();
+
         // Api controllers
         builder.Services.AddControllers();
-        builder.Services.AddProblemDetails();
+        builder.Services.AddProblemDetails(options =>
+        {
+            options.CustomizeProblemDetails = context =>
+            {
+                context.ProblemDetails.Extensions["traceId"] =
+                    Activity.Current?.TraceId.ToString() ?? context.HttpContext.TraceIdentifier;
+            };
+        });
+        builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
         // Swagger
         builder.Services.AddEndpointsApiExplorer();
         builder.Services.AddSwaggerGen();
 
-        // Health checks
+        // Health checks: services add their dependency checks with the "ready" tag.
         builder.Services.AddHealthChecks();
-
-        // Supposed to be used with following:
-        // builder.Services.AddHealthChecks()
-        // .AddDbContextCheck<SomeDbContext>(
-        //     name: "some_database",
-        //     tags: new[] { "ready" })
     }
 
     public static void ConfigureApplication(WebApplication app, bool useAuthentication = false)
     {
         app.UseExceptionHandler();
+        app.UseSerilogRequestLogging(options =>
+        {
+            // Probes and scrapes run every few seconds and would drown out real requests.
+            options.GetLevel = (context, _, exception) =>
+                exception is not null || context.Response.StatusCode >= StatusCodes.Status500InternalServerError
+                    ? Serilog.Events.LogEventLevel.Error
+                    : IsInfrastructurePath(context.Request.Path)
+                        ? Serilog.Events.LogEventLevel.Verbose
+                        : Serilog.Events.LogEventLevel.Information;
+        });
+        app.UseStatusCodePages();
+        app.UseHttpMetrics();
+
         if (useAuthentication)
         {
-            app.UseStatusCodePages();
             app.UseAuthentication();
             app.UseAuthorization();
         }
@@ -51,6 +75,9 @@ public static class WebApplicationDefaults
             }
         );
 
+        // Prometheus scrape endpoint.
+        app.MapMetrics("/metrics");
+
         // Swagger
         if (app.Environment.IsDevelopment())
         {
@@ -61,4 +88,7 @@ public static class WebApplicationDefaults
         // Api controllers
         app.MapControllers();
     }
+
+    internal static bool IsInfrastructurePath(PathString path) =>
+        path.StartsWithSegments("/health") || path.StartsWithSegments("/metrics");
 }

@@ -13,9 +13,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="../Shared/**/*.cs" />
+    <ProjectReference Include="../Shared/IntraNova.Shared.csproj" />
     <ProjectReference Include="../Auth/IntraNova.Auth.csproj" />
     <ProjectReference Include="../Messaging/IntraNova.Messaging.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="IntraNova.UnitTests" />
+    <InternalsVisibleTo Include="IntraNova.Messaging.IntegrationTests" />
   </ItemGroup>
 
 </Project>

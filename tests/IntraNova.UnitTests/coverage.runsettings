@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Coverage of the business logic: ticket workflow, deadlines, validation, routing and retries.
+     Database stores, controllers and hosting code are covered by the integration tests instead. -->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <Include>[SupportService]SupportService.TicketWorkflow,[SupportService]SupportService.TicketSla,[SupportService]SupportService.TicketPriorities,[SupportService]SupportService.TicketStatuses,[SupportService]SupportService.Ticket,[SupportService]SupportService.Outbox.OutboxRetryPolicy,[NotificationService]NotificationService.NotificationRouter,[IdentityService]IdentityService.IdentityInput,[IdentityService]IdentityService.IdentityPasswords</Include>
+          <ExcludeByAttribute>GeneratedCodeAttribute,CompilerGeneratedAttribute</ExcludeByAttribute>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

@@ -93,6 +93,25 @@ internal sealed class IdentityUserStore(NpgsqlDataSource dataSource)
         return await reader.ReadAsync(cancellationToken) ? ReadAccount(reader) : null;
     }
 
+    public async Task<IReadOnlyList<IdentityAccount>> ListAsync(string? role, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("""
+            SELECT id, username, role FROM intranova_identity.users
+            WHERE @role IS NULL OR role = @role
+            ORDER BY normalized_username
+            LIMIT 500
+            """);
+        command.Parameters.AddWithValue("role", NpgsqlTypes.NpgsqlDbType.Text, (object?)role ?? DBNull.Value);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var accounts = new List<IdentityAccount>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            accounts.Add(ReadAccount(reader));
+        }
+
+        return accounts;
+    }
+
     private static async Task<bool> InsertAccountAsync(
         NpgsqlCommand command,
         StoredIdentityAccount account,

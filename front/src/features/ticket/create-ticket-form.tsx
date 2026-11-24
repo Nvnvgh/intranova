@@ -6,11 +6,13 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
+import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { alpha } from '@mui/material/styles';
 import type { TicketFeedback } from './hooks/tickets';
-import type { TicketWritable } from './types';
+import { ticketPriorities, ticketPriorityPresentation } from './presentation';
+import type { TicketPriority, TicketWritable } from './types';
 
 const titleLimit = 160;
 const descriptionLimit = 4000;
@@ -27,6 +29,7 @@ export function CreateTicketForm({ onCreate, saving, feedback }: CreateTicketFor
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [priority, setPriority] = useState<TicketPriority>('Normal');
   const [attempted, setAttempted] = useState(false);
 
   const titleError = !title.trim()
@@ -52,9 +55,10 @@ export function CreateTicketForm({ onCreate, saving, feedback }: CreateTicketFor
       descriptionInput.current?.focus();
       return;
     }
-    if (await onCreate({ title: title.trim(), description: description.trim() })) {
+    if (await onCreate({ title: title.trim(), description: description.trim(), priority })) {
       setTitle('');
       setDescription('');
+      setPriority('Normal');
       setAttempted(false);
     }
   }
@@ -104,6 +108,21 @@ export function CreateTicketForm({ onCreate, saving, feedback }: CreateTicketFor
               slotProps={{ htmlInput: { maxLength: descriptionLimit } }}
               onChange={(event) => setDescription(event.target.value)}
             />
+            <TextField
+              select
+              fullWidth
+              label="Приоритет"
+              name="priority"
+              size="small"
+              value={priority}
+              disabled={saving}
+              helperText={`Срок решения: ${ticketPriorityPresentation[priority].sla}`}
+              onChange={(event) => setPriority(event.target.value as TicketPriority)}
+            >
+              {ticketPriorities.map((value) => (
+                <MenuItem key={value} value={value}>{ticketPriorityPresentation[value].label}</MenuItem>
+              ))}
+            </TextField>
             {feedback && (
               <Alert severity={feedback.severity} role={feedback.severity === 'success' ? 'status' : 'alert'}>{feedback.message}</Alert>
             )}

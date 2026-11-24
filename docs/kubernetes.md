@@ -27,16 +27,16 @@
 
 Файл создаётся в `../.intranova-secrets/local.env` вне репозитория. Если он уже существует, сохраняются прежние значения. Для существующего окружения используется исходный файл секретов.
 
-Соберите образы пяти приложений и загрузите их в minikube:
+Соберите образы пяти сервисов и фронтенда и загрузите их в minikube:
 
 ```powershell
 .\scripts\Build-LocalImages.ps1
 ```
 
-Разверните приложения, PostgreSQL и RabbitMQ:
+Разверните приложения, PostgreSQL и RabbitMQ. Флаг `-WithMonitoring` дополнительно разворачивает Prometheus, Jaeger и ELK в пространстве имён `intranova-monitoring` (нужно около 6,5 ГБ памяти и 4–6 CPU: `.\scripts\Start-Minikube.ps1 -MemoryMb 6656 -Cpus 6`; с 4 ГБ и 2 CPU RabbitMQ не успевает отвечать на проверки и перезапускается. Размер существующего профиля не меняется — его нужно пересоздать через `minikube delete -p intranova`, при этом данные кластера удаляются. Docker Desktop должен выделять больше памяти, чем minikube):
 
 ```powershell
-.\scripts\Deploy-Kubernetes.ps1
+.\scripts\Deploy-Kubernetes.ps1 -WithMonitoring
 ```
 
 Проверьте результат:
@@ -60,7 +60,7 @@ Kubernetes infrastructure smoke checks passed.
 kubectl --context intranova -n intranova get pods
 ```
 
-Дождитесь, чтобы у всех семи Pod появились `READY 1/1` и `STATUS Running`.
+Дождитесь, чтобы у всех восьми Pod появились `READY 1/1` и `STATUS Running`.
 
 Ранее развёрнутые приложения запускаются в существующем кластере. При обычном повторном запуске секреты и образы используются повторно; сборка и деплой нужны после изменений приложения.
 
@@ -84,11 +84,33 @@ kubectl --context intranova -n intranova get pods
 
 Временные перенаправления портов для проверки скрипт создаёт и закрывает самостоятельно.
 
-Если порты 18081–18085 заняты, можно выбрать другой начальный порт:
+Если порты 18081–18086 заняты, можно выбрать другой начальный порт:
 
 ```powershell
 .\scripts\Test-Kubernetes.ps1 -BasePort 19081
 ```
+
+## Открыть приложение
+
+Фронтенд в кластере одновременно служит API-шлюзом: nginx отдаёт React-приложение и направляет `/api/auth` и `/api/users` в IdentityService, `/api/tickets` в SupportService, `/api/notifications` в NotificationService.
+
+```powershell
+kubectl --context intranova -n intranova port-forward service/frontend 8080:80
+```
+
+Откройте [http://localhost:8080](http://localhost:8080). Сервис также опубликован как NodePort `30080`; `minikube -p intranova service frontend -n intranova --url` выводит адрес (на Windows с драйвером Docker команда держит туннель, пока открыт терминал).
+
+## Мониторинг
+
+После `Deploy-Kubernetes.ps1 -WithMonitoring` доступны:
+
+| Что | Команда | Адрес |
+| --- | --- | --- |
+| Prometheus (метрики, алерты) | `kubectl --context intranova -n intranova-monitoring port-forward service/prometheus 9090:9090` | [http://localhost:9090](http://localhost:9090) |
+| Jaeger (трассировки) | `kubectl --context intranova -n intranova-monitoring port-forward service/jaeger 16686:16686` | [http://localhost:16686](http://localhost:16686) |
+| Kibana (логи) | `kubectl --context intranova -n intranova-monitoring port-forward service/kibana 5601:5601` | [http://localhost:5601](http://localhost:5601) |
+
+Подробности — в [описании мониторинга](monitoring.md).
 
 ## Доступ к API с компьютера
 

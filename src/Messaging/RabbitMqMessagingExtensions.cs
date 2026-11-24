@@ -35,6 +35,10 @@ public static class RabbitMqMessagingExtensions
                     endpoint.Username(username);
                     endpoint.Password(password);
                 });
+                // Transient failures (database restart, network blip) are retried with backoff before
+                // MassTransit moves the message to the endpoint's _error queue.
+                rabbitMq.UseMessageRetry(retry => retry.Exponential(
+                    5, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(500)));
                 rabbitMq.ConfigureEndpoints(context);
             });
         });

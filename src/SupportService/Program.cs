@@ -2,6 +2,7 @@ using IntraNova.Auth;
 using IntraNova.Common.Application;
 using IntraNova.Messaging;
 using Npgsql;
+using SupportService.Outbox;
 
 namespace SupportService;
 
@@ -27,8 +28,22 @@ public static class Program
         builder.Services.AddHostedService<SupportSchemaInitializer>();
         builder.Services.AddHealthChecks().AddCheck<SupportDatabaseHealthCheck>("support-postgres", tags: ["ready"]);
 
-        // A publisher without consumers needs the bus endpoint to track broker availability.
+        var identityUrl = builder.Configuration["Services:IdentityUrl"];
+        builder.Services.AddHttpClient<IOperatorDirectory, HttpOperatorDirectory>(client =>
+        {
+            if (!string.IsNullOrWhiteSpace(identityUrl))
+            {
+                client.BaseAddress = new Uri(identityUrl.TrimEnd('/') + "/", UriKind.Absolute);
+            }
+
+            client.Timeout = TimeSpan.FromSeconds(5);
+        });
+
         builder.Services.AddRabbitMqMessaging(builder.Configuration, startBusEndpoint: true);
+
+        // Background workers start after the schema initializer has finished.
+        builder.Services.AddHostedService<OutboxPublisher>();
+        builder.Services.AddHostedService<SlaMonitor>();
 
         var app = builder.Build();
         WebApplicationDefaults.ConfigureApplication(app, useAuthentication: true);

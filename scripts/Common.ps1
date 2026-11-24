@@ -9,6 +9,8 @@ $script:Services = [ordered]@{
     'knowledge-service' = 'KnowledgeService'
     'notification-service' = 'NotificationService'
 }
+# The React frontend has its own Dockerfile in front/ and serves as the API gateway.
+$script:FrontendImage = 'frontend'
 $script:SecretKeys = @('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD', 'RABBITMQ_USERNAME', 'RABBITMQ_PASSWORD', 'JWT_SIGNING_KEY')
 
 function Assert-Command([string] $Name) {

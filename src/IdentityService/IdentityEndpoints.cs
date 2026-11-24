@@ -17,10 +17,63 @@ internal static class IdentityEndpoints
         app.MapGet("/api/users/me", GetCurrentAccountAsync).RequireAuthorization()
             .Produces<IdentityAccount>()
             .ProducesProblem(StatusCodes.Status401Unauthorized);
+
+        // Operators pick ticket assignees and add colleagues to the support team.
+        var operatorsOnly = app.MapGroup("/api/users").RequireAuthorization(policy => policy.RequireRole(IntraNovaAuth.Operator));
+        operatorsOnly.MapGet("/", ListAccountsAsync)
+            .Produces<IReadOnlyList<IdentityAccount>>()
+            .ProducesValidationProblem();
+        operatorsOnly.MapGet("/{id:guid}", GetAccountAsync)
+            .Produces<IdentityAccount>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        operatorsOnly.MapPost("/operators", CreateOperatorAsync)
+            .Produces<IdentityAccount>(StatusCodes.Status201Created)
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status409Conflict);
     }
 
-    private static async Task<IResult> RegisterAsync(
+    private static async Task<IResult> ListAccountsAsync(
+        string? role,
+        IdentityUserStore users,
+        CancellationToken cancellationToken
+    )
+    {
+        if (role is not null && role is not (IntraNovaAuth.Operator or IntraNovaAuth.Employee))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["role"] = ["Use Operator or Employee."],
+            });
+        }
+
+        return Results.Ok(await users.ListAsync(role, cancellationToken));
+    }
+
+    private static async Task<IResult> GetAccountAsync(Guid id, IdentityUserStore users, CancellationToken cancellationToken)
+    {
+        var account = await users.FindByIdAsync(id, cancellationToken);
+        return account is null
+            ? Results.Problem("The user was not found.", statusCode: StatusCodes.Status404NotFound)
+            : Results.Ok(account);
+    }
+
+    private static Task<IResult> CreateOperatorAsync(
         CredentialsRequest? request,
+        IdentityUserStore users,
+        IdentityPasswords passwords,
+        CancellationToken cancellationToken
+    ) => CreateAccountAsync(request, IntraNovaAuth.Operator, users, passwords, cancellationToken);
+
+    private static Task<IResult> RegisterAsync(
+        CredentialsRequest? request,
+        IdentityUserStore users,
+        IdentityPasswords passwords,
+        CancellationToken cancellationToken
+    ) => CreateAccountAsync(request, IntraNovaAuth.Employee, users, passwords, cancellationToken);
+
+    private static async Task<IResult> CreateAccountAsync(
+        CredentialsRequest? request,
+        string role,
         IdentityUserStore users,
         IdentityPasswords passwords,
         CancellationToken cancellationToken
@@ -44,13 +97,14 @@ internal static class IdentityEndpoints
             });
         }
 
-        var account = passwords.CreateAccount(username, password, IntraNovaAuth.Employee);
+        var account = passwords.CreateAccount(username, password, role);
         if (!await users.CreateAccountAsync(account, cancellationToken))
         {
             return Results.Problem("The username is already registered.", statusCode: StatusCodes.Status409Conflict);
         }
 
-        return Results.Created("/api/users/me", account.Account);
+        var location = role == IntraNovaAuth.Operator ? $"/api/users/{account.Account.Id:D}" : "/api/users/me";
+        return Results.Created(location, account.Account);
     }
 
     private static async Task<IResult> LoginAsync(

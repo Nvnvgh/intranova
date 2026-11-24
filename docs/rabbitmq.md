@@ -1,8 +1,16 @@
 # RabbitMQ в IntraNova
 
-`SupportService` использует MassTransit для публикации событий. В интеграционном тесте публикация идёт через `IPublishEndpoint` из контейнера зависимостей сервиса. `NotificationService` обрабатывает `TicketCreated` и пишет идентификаторы события и заявки в лог.
+`SupportService` не публикует события напрямую из HTTP-запроса. Изменение заявки и событие записываются в одной транзакции PostgreSQL в таблицу `intranova_support.outbox_messages`. Фоновый `OutboxPublisher` забирает пачки сообщений через `FOR UPDATE SKIP LOCKED` (несколько реплик не мешают друг другу), публикует их через MassTransit и помечает доставленными. При ошибке сообщение повторяется с задержкой 2, 4, 8 … секунд, не более 5 минут; причина сохраняется в `last_error`, а счётчик — в метрике `intranova_outbox_failures_total`.
 
-Событие `TicketCreated` публикуется в exchange `IntraNova.Messaging:TicketCreated`. RabbitMQ направляет его через exchange `notification-ticket-created` в одноимённую очередь. MassTransit создаёт очередь и привязки при запуске `NotificationService`. Перед первой публикацией дождитесь готовности этого сервиса.
+Идентификатор строки outbox становится `MessageId` и `EventId` события. `NotificationService` записывает `EventId` в `intranova_notification.processed_events` в той же транзакции, что и уведомления, поэтому повторная доставка не создаёт дублей. Временные ошибки обработки повторяются политикой `UseMessageRetry` (5 попыток, экспоненциальная задержка 0,2–10 с), после чего сообщение уходит в очередь `<endpoint>_error`.
+
+| Событие | Exchange | Очередь NotificationService |
+| --- | --- | --- |
+| `TicketCreated` | `IntraNova.Messaging:TicketCreated` | `notification-ticket-created` |
+| `TicketStatusChanged` | `IntraNova.Messaging:TicketStatusChanged` | `notification-ticket-status-changed` |
+| `TicketOverdue` | `IntraNova.Messaging:TicketOverdue` | `notification-ticket-overdue` |
+
+MassTransit создаёт очереди и привязки при запуске `NotificationService`. Сообщения, опубликованные до первого запуска NotificationService, в его очереди не попадут.
 
 В minikube оба сервиса берут `RabbitMq__Host`, `RabbitMq__Port` и `RabbitMq__VirtualHost` из ConfigMap, а `RabbitMq__Username` и `RabbitMq__Password` — из Kubernetes Secret. `/health/ready` учитывает состояние MassTransit. `/health/live` отвечает за состояние процесса.
 

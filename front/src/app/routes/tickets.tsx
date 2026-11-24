@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import WarningAmberRounded from '@mui/icons-material/WarningAmberRounded';
 import ForumOutlined from '@mui/icons-material/ForumOutlined';
 import InboxOutlined from '@mui/icons-material/InboxOutlined';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
@@ -17,21 +18,35 @@ import { alpha } from '@mui/material/styles';
 import { Navigate } from 'react-router-dom';
 import type { Session } from '@/features/auth/auth-api';
 import { useSession } from '@/features/auth/session';
+import { NotificationBell } from '@/features/notification/notification-bell';
 import { CreateTicketForm } from '@/features/ticket/create-ticket-form';
 import { useTickets } from '@/features/ticket/hooks/tickets';
 import { ticketStatuses, ticketStatusPresentation } from '@/features/ticket/presentation';
 import { TicketCard, TicketDetailsDialog } from '@/features/ticket/ticket-details';
 import type { Ticket, TicketStatus } from '@/features/ticket/types';
 
-const filters = [
-  { value: 'all', label: 'Все' },
-  ...ticketStatuses.map((status) => ({ value: status, label: ticketStatusPresentation[status].filter })),
-] as const;
+type Filter = 'all' | 'overdue' | 'mine' | TicketStatus;
 
-type Filter = 'all' | TicketStatus;
+function filtersFor(isOperator: boolean): { value: Filter; label: string }[] {
+  return [
+    { value: 'all', label: 'Все' },
+    ...(isOperator ? [{ value: 'mine' as const, label: 'Назначенные мне' }] : []),
+    { value: 'overdue', label: 'Просроченные' },
+    ...ticketStatuses.map((status) => ({ value: status, label: ticketStatusPresentation[status].filter })),
+  ];
+}
+
+function matchesFilter(ticket: Ticket, filter: Filter, userId: string) {
+  if (filter === 'all') return true;
+  if (filter === 'mine') return ticket.assigneeId === userId && ticket.status !== 'Closed';
+  if (filter === 'overdue') return ticket.isOverdue && (ticket.status === 'New' || ticket.status === 'InProgress');
+  return ticket.status === filter;
+}
+
 type TicketsPageProps = { session: Session; onSignOut: () => void };
+type WorkspaceHeaderProps = TicketsPageProps & { onActivity: () => void; onOpenTicket: (id: string) => void };
 
-function WorkspaceHeader({ session, onSignOut }: TicketsPageProps) {
+function WorkspaceHeader({ session, onSignOut, onActivity, onOpenTicket }: WorkspaceHeaderProps) {
   const { username, role } = session.user;
 
   return (
@@ -45,6 +60,7 @@ function WorkspaceHeader({ session, onSignOut }: TicketsPageProps) {
             <Typography component="span" sx={{ fontWeight: 800, letterSpacing: '-0.025em', fontSize: '1.14rem' }}>IntraNova</Typography>
           </Stack>
           <Stack direction="row" spacing={{ xs: 0.75, sm: 1.5 }} sx={{ minWidth: 0, alignItems: 'center' }}>
+            <NotificationBell accessToken={session.accessToken} onActivity={onActivity} onOpenTicket={onOpenTicket} />
             <Avatar aria-hidden="true" sx={(theme) => ({ width: 34, height: 34, flexShrink: 0, bgcolor: alpha(theme.palette.primary.main, 0.14), color: 'primary.main', fontWeight: 700, fontSize: '0.8rem' })}>
               {username.trim().slice(0, 2).toUpperCase()}
             </Avatar>
@@ -63,13 +79,19 @@ function WorkspaceHeader({ session, onSignOut }: TicketsPageProps) {
 }
 
 function TicketOverview({ tickets }: { tickets: Ticket[] | null }) {
-  const counts: Record<TicketStatus, number> = { New: 0, InProgress: 0, Resolved: 0 };
-  for (const ticket of tickets ?? []) counts[ticket.status] += 1;
+  const counts: Record<TicketStatus | 'overdue', number> = { New: 0, InProgress: 0, Resolved: 0, Closed: 0, overdue: 0 };
+  for (const ticket of tickets ?? []) {
+    counts[ticket.status] += 1;
+    if (ticket.isOverdue && (ticket.status === 'New' || ticket.status === 'InProgress')) counts.overdue += 1;
+  }
+  const tiles = [
+    ...ticketStatuses.map((status) => ({ key: status, ...ticketStatusPresentation[status] })),
+    { key: 'overdue' as const, filter: 'Просрочено', color: 'error' as const, icon: WarningAmberRounded },
+  ];
 
   return (
-    <Box component="section" aria-label="Заявки по статусам" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: { xs: 1, sm: 2 } }}>
-      {ticketStatuses.map((status) => {
-        const { filter, color, icon: Icon } = ticketStatusPresentation[status];
+    <Box component="section" aria-label="Заявки по статусам" sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(3, minmax(0, 1fr))', md: 'repeat(5, minmax(0, 1fr))' }, gap: { xs: 1, sm: 2 } }}>
+      {tiles.map(({ key: status, filter, color, icon: Icon }) => {
         return (
           <Paper key={status} variant="outlined" sx={{ p: { xs: 1.25, sm: 2 }, borderRadius: 2, minWidth: 0 }}>
             <Stack spacing={{ xs: 0.75, sm: 1.5 }} direction={{ xs: 'column', sm: 'row' }} sx={{ alignItems: { xs: 'flex-start', sm: 'center' } }}>
@@ -93,13 +115,16 @@ export function TicketsPage({ session, onSignOut }: TicketsPageProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const isOperator = session.user.role === 'Operator';
-  const visibleTickets = tickets?.filter((ticket) => filter === 'all' || ticket.status === filter);
+  const filters = filtersFor(isOperator);
+  const visibleTickets = tickets?.filter((ticket) => matchesFilter(ticket, filter, session.user.id));
+  const openTicket = useCallback((id: string) => setSelectedId(id), []);
+  const refreshQuietly = useCallback(() => void refresh(), [refresh]);
   const selectedTicket = tickets?.find((ticket) => ticket.id === selectedId) ?? null;
   const pendingId = pendingChange?.type === 'create' ? undefined : pendingChange?.id;
 
   return (
     <>
-      <WorkspaceHeader session={session} onSignOut={onSignOut} />
+      <WorkspaceHeader session={session} onSignOut={onSignOut} onActivity={refreshQuietly} onOpenTicket={openTicket} />
       <Container component="main" maxWidth="lg" sx={{ py: { xs: 2.5, md: 4 } }}>
         <Stack spacing={{ xs: 2, md: 3 }}>
           <Box sx={{ position: 'relative', isolation: 'isolate', overflow: 'hidden', borderRadius: 3, px: { xs: 2.5, md: 4 }, py: { xs: 3, md: 4 }, color: '#FFFFFF', background: 'linear-gradient(113deg, #103834 1%, #12524B 63%, #13685D 100%)' }}>
@@ -109,7 +134,7 @@ export function TicketsPage({ session, onSignOut }: TicketsPageProps) {
             <Stack spacing={0.75} sx={{ maxWidth: { xs: 520, sm: '65%' }, alignItems: 'flex-start' }}>
               <Typography variant="overline" sx={{ color: '#BDEDE2', letterSpacing: '0.13em', lineHeight: 1.5 }}>Служба поддержки</Typography>
               <Typography component="h1" variant="h4" sx={{ fontWeight: 800, letterSpacing: '-0.035em' }}>{isOperator ? 'Очередь заявок' : 'Мои заявки'}</Typography>
-              <Typography variant="body2" sx={{ color: '#DCF1EC', maxWidth: 470 }}>{isOperator ? 'Возьмите новую заявку в работу и отметьте её решённой, когда проблема устранена.' : 'Сообщайте о проблемах и следите за тем, как продвигается их решение.'}</Typography>
+              <Typography variant="body2" sx={{ color: '#DCF1EC', maxWidth: 470 }}>{isOperator ? 'Берите новые заявки в работу или назначайте коллегам, следите за сроками и отмечайте решённые.' : 'Сообщайте о проблемах, следите за сроками и подтверждайте решение.'}</Typography>
             </Stack>
           </Box>
 
@@ -133,7 +158,7 @@ export function TicketsPage({ session, onSignOut }: TicketsPageProps) {
                 <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                   <Box>
                     <Typography component="h2" variant="h6" id="tickets-list-heading" sx={{ fontWeight: 750 }}>{isOperator ? 'Все заявки' : 'История заявок'}</Typography>
-                    <Typography variant="body2" color="text.secondary">{isOperator ? 'Заявки сотрудников в порядке поступления: сначала новые по времени.' : 'Новые по времени заявки отображаются первыми.'}</Typography>
+                    <Typography variant="body2" color="text.secondary">{isOperator ? 'Заявки сотрудников: сначала новые по времени. Просроченные выделены красным.' : 'Новые по времени заявки отображаются первыми.'}</Typography>
                   </Box>
                   <Button size="small" variant="outlined" onClick={() => void refresh()} startIcon={<RefreshRounded />} loading={loading}>
                     Обновить
@@ -174,7 +199,15 @@ export function TicketsPage({ session, onSignOut }: TicketsPageProps) {
           </Box>
         </Stack>
       </Container>
-      <TicketDetailsDialog ticket={selectedTicket} userId={session.user.id} onClose={() => setSelectedId(null)} />
+      <TicketDetailsDialog
+        ticket={selectedTicket}
+        userId={session.user.id}
+        isOperator={isOperator}
+        accessToken={session.accessToken}
+        pending={pendingChange !== null && pendingChange.type !== 'create' && pendingChange.id === selectedId}
+        onChange={save}
+        onClose={() => setSelectedId(null)}
+      />
     </>
   );
 }

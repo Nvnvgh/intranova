@@ -18,13 +18,13 @@ docker compose --env-file ..\.intranova-secrets\local.env up -d --wait postgres 
 Откройте два терминала. В первом запустите `IdentityService`. При первом запуске `-BootstrapOperator` запросит имя и пароль оператора. Пароль должен содержать не менее 12 символов. Сервис создаёт оператора один раз, а при последующих запусках можно опустить этот флаг.
 
 ```powershell
-.\scripts\Start-Sprint2.ps1 -Service Identity -BootstrapOperator
+.\scripts\Start-LocalService.ps1 -Service Identity -BootstrapOperator
 ```
 
 Во втором терминале запустите `SupportService`.
 
 ```powershell
-.\scripts\Start-Sprint2.ps1 -Service Support
+.\scripts\Start-LocalService.ps1 -Service Support
 ```
 
 В третьем терминале запустите фронтенд.

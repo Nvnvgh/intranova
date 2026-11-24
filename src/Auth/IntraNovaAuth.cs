@@ -82,6 +82,8 @@ public static class IntraNovaAuth
     public static Guid GetUserId(this ClaimsPrincipal user) =>
         Guid.Parse(user.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
 
+    public static string GetUserName(this ClaimsPrincipal user) => user.FindFirstValue(NameClaim) ?? string.Empty;
+
     private sealed class BearerOperationFilter : IOperationFilter
     {
         public BearerOperationFilter()

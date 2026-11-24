@@ -80,7 +80,21 @@ jobs:
           dotnet build IntraNova.sln --configuration Release --no-restore
           -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest-recommended
           -p:TreatWarningsAsErrors=true
-      - name: Run tests when test projects exist
+      - name: Unit tests with business-logic coverage gate (>= 60%)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet test tests/IntraNova.UnitTests/IntraNova.UnitTests.csproj --configuration Release --no-build --no-restore `
+            --settings tests/IntraNova.UnitTests/coverage.runsettings --collect 'XPlat Code Coverage' `
+            --logger trx --results-directory TestResults/unit
+          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
+          $report = Get-ChildItem TestResults/unit -Recurse -Filter coverage.cobertura.xml | Select-Object -First 1
+          if (-not $report) { throw 'The coverage report was not produced.' }
+          $coverage = [xml](Get-Content -LiteralPath $report.FullName -Raw)
+          $lines = [math]::Round([double]::Parse($coverage.coverage.'line-rate', [Globalization.CultureInfo]::InvariantCulture) * 100, 1)
+          $branches = [math]::Round([double]::Parse($coverage.coverage.'branch-rate', [Globalization.CultureInfo]::InvariantCulture) * 100, 1)
+          "### Unit tests: business-logic coverage $lines% lines, $branches% branches" | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($lines -lt 60) { throw "Business-logic line coverage $lines% is below 60%." }
+      - name: Integration tests (PostgreSQL + RabbitMQ)
         env:
           ConnectionStrings__Postgres: Host=127.0.0.1;Port=${{ job.services.postgres.ports['5432'] }};Database=intranova_test;Username=intranova_test;Password=intranova-ci-${{ github.run_id }}-${{ github.run_attempt }}
           RabbitMq__Host: 127.0.0.1
@@ -90,29 +104,24 @@ jobs:
           RabbitMq__Password: intranova-ci-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $testProjects = @(Get-ChildItem -Path . -Filter *.csproj -Recurse |
-            Where-Object { $_.FullName -notmatch '[/\\](bin|obj)[/\\]' } |
-            Where-Object {
-              (Get-Content -LiteralPath $_.FullName -Raw) -match 'Microsoft.NET.Test.Sdk|<IsTestProject>\s*true\s*</IsTestProject>'
-            })
-          if ($testProjects.Count -eq 0) {
-            Write-Output '::warning::No test projects exist. Tests and coverage are explicitly skipped; the >60% coverage requirement is not yet satisfied.'
-            '### Tests: skipped' | Add-Content $env:GITHUB_STEP_SUMMARY
-            'No test projects exist. No coverage result is claimed. Add unit and integration test projects to IntraNova.sln.' | Add-Content $env:GITHUB_STEP_SUMMARY
-            exit 0
-          }
-          dotnet test IntraNova.sln --configuration Release --no-build --no-restore --logger trx --results-directory TestResults
-          if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
-          '### Tests: executed' | Add-Content $env:GITHUB_STEP_SUMMARY
-          'Test projects were run. Coverage is not measured or enforced by this workflow yet.' | Add-Content $env:GITHUB_STEP_SUMMARY
-      - name: Validate both Kubernetes overlays
+          dotnet test tests/IntraNova.Messaging.IntegrationTests/IntraNova.Messaging.IntegrationTests.csproj `
+            --configuration Release --no-build --no-restore --logger trx --results-directory TestResults/integration
+          if ($LASTEXITCODE -ne 0) { throw 'Integration tests failed.' }
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
+          if-no-files-found: ignore
+      - name: Validate Kubernetes overlays and the monitoring stack
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not (Get-Command kubectl -ErrorAction SilentlyContinue)) { throw 'kubectl is required to validate Kubernetes overlays.' }
-          foreach ($overlay in @('minikube', 'registry')) {
-            $rendered = & kubectl kustomize "k8s/overlays/$overlay"
-            if ($LASTEXITCODE -ne 0 -or -not $rendered) { throw "Kubernetes overlay '$overlay' did not render." }
-            Write-Output "Rendered Kubernetes overlay: $overlay"
+          foreach ($overlay in @('overlays/minikube', 'overlays/registry', 'monitoring')) {
+            $rendered = & kubectl kustomize "k8s/$overlay"
+            if ($LASTEXITCODE -ne 0 -or -not $rendered) { throw "Kubernetes kustomization '$overlay' did not render." }
+            Write-Output "Rendered Kubernetes kustomization: $overlay"
           }
 
   frontend:
@@ -158,6 +167,9 @@ jobs:
             image: knowledge-service
           - service: NotificationService
             image: notification-service
+          - service: ''
+            image: frontend
+            context: front
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -177,9 +189,9 @@ jobs:
       - name: Build images without publishing
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: Dockerfile
-          build-args: SERVICE_NAME=${{ matrix.service }}
+          context: ${{ matrix.context || '.' }}
+          file: ${{ matrix.context || '.' }}/Dockerfile
+          build-args: ${{ matrix.service && format('SERVICE_NAME={0}', matrix.service) || '' }}
           push: false
           tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
           labels: |
@@ -211,6 +223,9 @@ jobs:
             image: knowledge-service
           - service: NotificationService
             image: notification-service
+          - service: ''
+            image: frontend
+            context: front
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -236,9 +251,9 @@ jobs:
       - name: Publish all checked main images
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: Dockerfile
-          build-args: SERVICE_NAME=${{ matrix.service }}
+          context: ${{ matrix.context || '.' }}
+          file: ${{ matrix.context || '.' }}/Dockerfile
+          build-args: ${{ matrix.service && format('SERVICE_NAME={0}', matrix.service) || '' }}
           push: true
           tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
           labels: |
