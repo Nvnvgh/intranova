@@ -33,16 +33,6 @@ SupportService ─outbox─► [TicketCreated / TicketStatusChanged] ─► noti
 WorkerService (sla-monitor) ─► [TicketOverdue] ─► notification-ticket-overdue ─► WorkerService
 WorkerService ─► [NotificationCreated] ─► realtime-notifications-<реплика> ─► NotificationService ─SignalR─► браузер
 ```
-
-**Обработка ошибок:**
-- **Retry:** 5 попыток с экспоненциальной задержкой 0,2–10 с (`UseMessageRetry`).
-- **DLQ:** после неудачных повторов сообщение переносится в `<очередь>_error`; сообщения без consumer'а — в `<очередь>_skipped`.
-- **Poison messages:** сообщение, которое не удаётся десериализовать, сразу уходит в `_error`. Событие outbox, не отправленное за 10 попыток, получает статус `Dead`.
-- **Идемпотентность:** `EventId` события сохраняется в `processed_events`, и повторная доставка не создаёт дублей.
-- **Мониторинг ошибок:** длины очередей, включая `_error`, собирает Prometheus; алерты `QueueBacklog`, `DeadLetters`, `OutboxDeadMessages`.
-
-Подробности — в [гайде RabbitMQ](docs/rabbitmq.md).
-
 ## Документация
 
 - [Отчёт: требования, БД и индексы, очереди, телеметрия, CI/CD](docs/report.md)
