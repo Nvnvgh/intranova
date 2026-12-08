@@ -27,7 +27,7 @@
 
 Файл создаётся в `../.intranova-secrets/local.env` вне репозитория. Если он уже существует, сохраняются прежние значения. Для существующего окружения используется исходный файл секретов.
 
-Соберите образы пяти сервисов и фронтенда и загрузите их в minikube:
+Соберите образы шести сервисов и фронтенда и загрузите их в minikube:
 
 ```powershell
 .\scripts\Build-LocalImages.ps1
@@ -60,7 +60,7 @@ Kubernetes infrastructure smoke checks passed.
 kubectl --context intranova -n intranova get pods
 ```
 
-Дождитесь, чтобы у всех восьми Pod появились `READY 1/1` и `STATUS Running`.
+Дождитесь, чтобы у всех девяти Pod появились `READY 1/1` и `STATUS Running`.
 
 Ранее развёрнутые приложения запускаются в существующем кластере. При обычном повторном запуске секреты и образы используются повторно; сборка и деплой нужны после изменений приложения.
 
@@ -84,7 +84,7 @@ kubectl --context intranova -n intranova get pods
 
 Временные перенаправления портов для проверки скрипт создаёт и закрывает самостоятельно.
 
-Если порты 18081–18086 заняты, можно выбрать другой начальный порт:
+Если порты 18081–18087 заняты, можно выбрать другой начальный порт:
 
 ```powershell
 .\scripts\Test-Kubernetes.ps1 -BasePort 19081
@@ -92,7 +92,7 @@ kubectl --context intranova -n intranova get pods
 
 ## Открыть приложение
 
-Фронтенд в кластере одновременно служит API-шлюзом: nginx отдаёт React-приложение и направляет `/api/auth` и `/api/users` в IdentityService, `/api/tickets` в SupportService, `/api/notifications` в NotificationService.
+Фронтенд в кластере одновременно служит API-шлюзом: nginx отдаёт React-приложение и направляет `/api/auth` и `/api/users` в IdentityService, `/api/tickets` в SupportService, `/api/notifications` и SignalR-хаб `/hubs/notifications` (WebSocket) в NotificationService, `/api/jobs` в WorkerService.
 
 ```powershell
 kubectl --context intranova -n intranova port-forward service/frontend 8080:80

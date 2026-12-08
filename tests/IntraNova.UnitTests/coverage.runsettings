@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Coverage of the business logic: ticket workflow, deadlines, validation, routing and retries.
+<!-- Coverage of the business logic: ticket workflow, deadlines, validation, routing, retries, leases and correlation.
      Database stores, controllers and hosting code are covered by the integration tests instead. -->
 <RunSettings>
   <DataCollectionRunSettings>
@@ -7,7 +7,7 @@
       <DataCollector friendlyName="XPlat code coverage">
         <Configuration>
           <Format>cobertura</Format>
-          <Include>[SupportService]SupportService.TicketWorkflow,[SupportService]SupportService.TicketSla,[SupportService]SupportService.TicketPriorities,[SupportService]SupportService.TicketStatuses,[SupportService]SupportService.Ticket,[SupportService]SupportService.Outbox.OutboxRetryPolicy,[NotificationService]NotificationService.NotificationRouter,[IdentityService]IdentityService.IdentityInput,[IdentityService]IdentityService.IdentityPasswords</Include>
+          <Include>[SupportService]SupportService.TicketWorkflow,[SupportService]SupportService.TicketSla,[SupportService]SupportService.TicketPriorities,[SupportService]SupportService.TicketStatuses,[SupportService]SupportService.Ticket,[SupportService]SupportService.Outbox.OutboxRetryPolicy,[WorkerService]WorkerService.NotificationRouter,[WorkerService]WorkerService.Jobs.JobSchedule,[WorkerService]WorkerService.Jobs.OverdueEventId,[SupportService]SupportService.Outbox.OutboxStatuses,[NotificationService]NotificationService.Realtime.NotificationGroups,[IntraNova.Shared]IntraNova.Common.Observability.CorrelationContext,[IntraNova.Shared]IntraNova.Common.Application.FeatureFlags,[IntraNova.Shared]IntraNova.Common.Observability.SkipOrphanClientSpansSampler,[IdentityService]IdentityService.IdentityInput,[IdentityService]IdentityService.IdentityPasswords</Include>
           <ExcludeByAttribute>GeneratedCodeAttribute,CompilerGeneratedAttribute</ExcludeByAttribute>
         </Configuration>
       </DataCollector>

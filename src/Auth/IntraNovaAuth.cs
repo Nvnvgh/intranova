@@ -53,6 +53,17 @@ public static class IntraNovaAuth
             };
             options.Events = new JwtBearerEvents
             {
+                // Browsers cannot send headers on a WebSocket handshake, so SignalR passes the token in the query string.
+                OnMessageReceived = context =>
+                {
+                    var token = context.Request.Query["access_token"];
+                    if (!string.IsNullOrEmpty(token) && context.Request.Path.StartsWithSegments("/hubs"))
+                    {
+                        context.Token = token;
+                    }
+
+                    return Task.CompletedTask;
+                },
                 OnTokenValidated = context =>
                 {
                     if (!Guid.TryParse(context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub), out var id)

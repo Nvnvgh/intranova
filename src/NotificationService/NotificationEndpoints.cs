@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using IntraNova.Auth;
+using IntraNova.Notifications;
 
 namespace NotificationService;
 

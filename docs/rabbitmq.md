@@ -1,18 +1,46 @@
 # RabbitMQ в IntraNova
 
-`SupportService` не публикует события напрямую из HTTP-запроса. Изменение заявки и событие записываются в одной транзакции PostgreSQL в таблицу `intranova_support.outbox_messages`. Фоновый `OutboxPublisher` забирает пачки сообщений через `FOR UPDATE SKIP LOCKED` (несколько реплик не мешают друг другу), публикует их через MassTransit и помечает доставленными. При ошибке сообщение повторяется с задержкой 2, 4, 8 … секунд, не более 5 минут; причина сохраняется в `last_error`, а счётчик — в метрике `intranova_outbox_failures_total`.
+## Публикация: transactional outbox с lease
 
-Идентификатор строки outbox становится `MessageId` и `EventId` события. `NotificationService` записывает `EventId` в `intranova_notification.processed_events` в той же транзакции, что и уведомления, поэтому повторная доставка не создаёт дублей. Временные ошибки обработки повторяются политикой `UseMessageRetry` (5 попыток, экспоненциальная задержка 0,2–10 с), после чего сообщение уходит в очередь `<endpoint>_error`.
+`SupportService` не публикует события прямо из HTTP-запроса. Изменение заявки и событие записываются одной транзакцией PostgreSQL: событие попадает в таблицу `intranova_support.outbox_messages` со статусом `Pending`, вместе с `correlation_id` и `trace_parent` запроса.
 
-| Событие | Exchange | Очередь NotificationService |
-| --- | --- | --- |
-| `TicketCreated` | `IntraNova.Messaging:TicketCreated` | `notification-ticket-created` |
-| `TicketStatusChanged` | `IntraNova.Messaging:TicketStatusChanged` | `notification-ticket-status-changed` |
-| `TicketOverdue` | `IntraNova.Messaging:TicketOverdue` | `notification-ticket-overdue` |
+Фоновый `OutboxPublisher` работает так:
+1. **Захват.** Короткой транзакцией (`FOR UPDATE SKIP LOCKED`) переводит пачку сообщений в `Processing` и записывает себя в `locked_by` с lease `locked_until` на 30 секунд.
+2. **Публикация.** Публикует сообщения вне транзакции, продолжая трассу и correlationId исходного запроса.
+3. **Завершение.** Отмечает сообщение `Published` — только если lease ещё принадлежит ему.
 
-MassTransit создаёт очереди и привязки при запуске `NotificationService`. Сообщения, опубликованные до первого запуска NotificationService, в его очереди не попадут.
+При ошибке сообщение возвращается в `Pending` с задержкой 2, 4, 8 … секунд (не более 5 минут), а причина пишется в `last_error`. После 10 неудачных попыток сообщение считается poison-сообщением и получает статус `Dead`. Если реплика упала, её lease истекает, и сообщения забирает другая реплика.
 
-В minikube оба сервиса берут `RabbitMq__Host`, `RabbitMq__Port` и `RabbitMq__VirtualHost` из ConfigMap, а `RabbitMq__Username` и `RabbitMq__Password` — из Kubernetes Secret. `/health/ready` учитывает состояние MassTransit. `/health/live` отвечает за состояние процесса.
+Идентификатор строки outbox становится `MessageId` и `EventId` события.
+
+## Обработка: WorkerService
+
+| Событие | Публикует | Exchange | Очередь | Consumer |
+| --- | --- | --- | --- | --- |
+| `TicketCreated` | SupportService (outbox) | `IntraNova.Messaging:TicketCreated` | `notification-ticket-created` | WorkerService |
+| `TicketStatusChanged` | SupportService (outbox) | `IntraNova.Messaging:TicketStatusChanged` | `notification-ticket-status-changed` | WorkerService |
+| `TicketOverdue` | WorkerService, задача `sla-monitor` | `IntraNova.Messaging:TicketOverdue` | `notification-ticket-overdue` | WorkerService |
+| `NotificationCreated` | WorkerService | `IntraNova.Messaging:NotificationCreated` | временная `realtime-notifications-<под>` у каждой реплики | NotificationService (SignalR) |
+
+WorkerService записывает `EventId` в `intranova_notification.processed_events` в той же транзакции, что и уведомления, поэтому повторная доставка не создаёт дублей. Затем он публикует `NotificationCreated` для каждого уведомления. NotificationService получает их через временную очередь своей реплики — каждая реплика получает все уведомления — и отправляет в SignalR-группу пользователя или роли.
+
+`TicketOverdue` получает детерминированный `EventId`, вычисленный из заявки и её срока. Если задача опубликовала событие, но не успела зафиксировать транзакцию, повторный запуск отправит событие с тем же id, и consumer его отбросит.
+
+## Ошибки, DLQ и poison-сообщения
+
+- **Retry.** Временные ошибки обработки повторяются политикой `UseMessageRetry`: 5 попыток, экспоненциальная задержка 0,2–10 с.
+- **DLQ.** Сообщение, не обработанное после повторов, MassTransit переносит в `<очередь>_error` — например, `notification-ticket-created_error`. Это очередь недоставленных сообщений: их можно посмотреть в панели RabbitMQ и переотправить вручную.
+- **Poison-сообщение.** Сообщение, которое не десериализуется, сразу попадает в `_error`.
+- **Неизвестный тип.** Сообщение без consumer'а для своего типа уходит в `<очередь>_skipped`.
+- **Наблюдение.** Длины всех очередей, включая `_error`, отдаёт плагин `rabbitmq_prometheus` (порт 15692). Алерты `DeadLetters` и `QueueBacklog`, для outbox — `OutboxDeadMessages`.
+
+## CorrelationId и трассировка
+
+- Фильтры MassTransit (`CorrelationFilters.cs`) переносят correlationId текущей операции в заголовок `CorrelationId` каждого публикуемого сообщения и восстанавливают его при обработке. Поэтому один и тот же `CorrelationId` виден в логах всех сервисов.
+- Контекст трассировки MassTransit передаёт в заголовках сообщений.
+- Фильтр consumer'ов пишет длительность обработки каждого сообщения в `intranova_message_processing_duration_seconds`.
+
+MassTransit создаёт очереди и привязки при запуске WorkerService. Сообщения, опубликованные до первого запуска Worker, в его очереди не попадут.
 
 ## Локальная проверка
 

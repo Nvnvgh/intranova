@@ -16,10 +16,12 @@
     <ProjectReference Include="../Shared/IntraNova.Shared.csproj" />
     <ProjectReference Include="../Auth/IntraNova.Auth.csproj" />
     <ProjectReference Include="../Messaging/IntraNova.Messaging.csproj" />
+    <ProjectReference Include="../Notifications/IntraNova.Notifications.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="IntraNova.UnitTests" />
+    <InternalsVisibleTo Include="IntraNova.Messaging.IntegrationTests" />
   </ItemGroup>
 
 </Project>

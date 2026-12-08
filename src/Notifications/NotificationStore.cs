@@ -1,19 +1,32 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using NpgsqlTypes;
 
-namespace NotificationService;
+namespace IntraNova.Notifications;
+
+/// <summary>A notification for one user (RecipientId) or for everyone with a role (RecipientRole).</summary>
+public sealed record NotificationDraft(Guid? RecipientId, string? RecipientRole, string Kind, Guid TicketId, string Message);
+
+public sealed record StoredNotification(Guid Id, NotificationDraft Draft, DateTime CreatedAt);
 
 public sealed record NotificationView(Guid Id, string Kind, Guid TicketId, string Message, DateTime CreatedAt, bool IsRead);
 
 public sealed record NotificationFeed(IReadOnlyList<NotificationView> Items, int UnreadCount);
 
+/// <summary>
+/// Notification storage in the intranova_notification schema. WorkerService writes notifications
+/// from ticket events; NotificationService reads them for its REST API and SignalR clients.
+/// </summary>
 public sealed class NotificationStore(NpgsqlDataSource dataSource)
 {
     private const string VisibleTo = "(n.recipient_id = @user_id OR n.recipient_role = @role)";
 
-    /// <summary>Returns false when the event was already processed (idempotent consumer).</summary>
-    public async Task<bool> SaveAsync(
+    /// <summary>
+    /// Stores the notifications of one event exactly once. Returns an empty list when the event
+    /// was already processed (idempotent consumer: the event id is recorded in processed_events).
+    /// </summary>
+    public async Task<IReadOnlyList<StoredNotification>> SaveAsync(
         Guid eventId,
         string eventType,
         IReadOnlyList<NotificationDraft> drafts,
@@ -32,28 +45,33 @@ public sealed class NotificationStore(NpgsqlDataSource dataSource)
             inbox.Parameters.AddWithValue("event_type", eventType);
             if (await inbox.ExecuteNonQueryAsync(cancellationToken) == 0)
             {
-                return false;
+                return [];
             }
         }
 
+        var stored = new List<StoredNotification>(drafts.Count);
         foreach (var draft in drafts)
         {
             await using var insert = new NpgsqlCommand("""
                 INSERT INTO intranova_notification.notifications (id, event_id, recipient_id, recipient_role, kind, ticket_id, message)
                 VALUES (@id, @event_id, @recipient_id, @recipient_role, @kind, @ticket_id, @message)
+                RETURNING created_at
                 """, connection, transaction);
-            insert.Parameters.AddWithValue("id", Guid.NewGuid());
+            var id = Guid.NewGuid();
+            insert.Parameters.AddWithValue("id", id);
             insert.Parameters.AddWithValue("event_id", eventId);
             insert.Parameters.AddWithValue("recipient_id", NpgsqlDbType.Uuid, (object?)draft.RecipientId ?? DBNull.Value);
             insert.Parameters.AddWithValue("recipient_role", NpgsqlDbType.Text, (object?)draft.RecipientRole ?? DBNull.Value);
             insert.Parameters.AddWithValue("kind", draft.Kind);
             insert.Parameters.AddWithValue("ticket_id", draft.TicketId);
-            insert.Parameters.AddWithValue("message", draft.Message.Length <= 300 ? draft.Message : draft.Message[..300]);
-            await insert.ExecuteNonQueryAsync(cancellationToken);
+            var message = draft.Message.Length <= 300 ? draft.Message : draft.Message[..300];
+            insert.Parameters.AddWithValue("message", message);
+            var createdAt = (DateTime)(await insert.ExecuteScalarAsync(cancellationToken))!;
+            stored.Add(new StoredNotification(id, draft with { Message = message }, createdAt));
         }
 
         await transaction.CommitAsync(cancellationToken);
-        return true;
+        return stored;
     }
 
     public async Task<NotificationFeed> ListAsync(Guid userId, string role, CancellationToken cancellationToken)
@@ -105,7 +123,7 @@ public sealed class NotificationStore(NpgsqlDataSource dataSource)
     }
 }
 
-internal sealed class NotificationSchemaInitializer(NpgsqlDataSource dataSource) : IHostedService
+public sealed class NotificationSchemaInitializer(NpgsqlDataSource dataSource) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -150,7 +168,7 @@ internal sealed class NotificationSchemaInitializer(NpgsqlDataSource dataSource)
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-internal sealed class NotificationDatabaseHealthCheck(NpgsqlDataSource dataSource) : IHealthCheck
+public sealed class NotificationDatabaseHealthCheck(NpgsqlDataSource dataSource) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {

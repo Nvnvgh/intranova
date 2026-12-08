@@ -94,8 +94,23 @@ internal sealed class SupportSchemaInitializer(NpgsqlDataSource dataSource) : IH
                 next_attempt_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 last_error varchar(500)
             );
-            CREATE INDEX IF NOT EXISTS outbox_pending_idx
-                ON intranova_support.outbox_messages (next_attempt_at, occurred_at) WHERE published_at IS NULL;
+            -- Lease-based dispatch state: status, attempts, owner and lease expiry, last update.
+            ALTER TABLE intranova_support.outbox_messages
+                ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'Pending',
+                ADD COLUMN IF NOT EXISTS locked_by varchar(100),
+                ADD COLUMN IF NOT EXISTS locked_until timestamptz,
+                ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                ADD COLUMN IF NOT EXISTS correlation_id uuid,
+                ADD COLUMN IF NOT EXISTS trace_parent varchar(100);
+            UPDATE intranova_support.outbox_messages SET status = 'Published'
+                WHERE published_at IS NOT NULL AND status <> 'Published';
+            ALTER TABLE intranova_support.outbox_messages DROP CONSTRAINT IF EXISTS outbox_valid_status;
+            ALTER TABLE intranova_support.outbox_messages ADD CONSTRAINT outbox_valid_status
+                CHECK (status IN ('Pending', 'Processing', 'Published', 'Dead'));
+            DROP INDEX IF EXISTS intranova_support.outbox_pending_idx;
+            CREATE INDEX IF NOT EXISTS outbox_dispatch_idx
+                ON intranova_support.outbox_messages (status, next_attempt_at, occurred_at)
+                WHERE status IN ('Pending', 'Processing');
             """;
 
         await using var migration = new NpgsqlCommand(sql, connection, transaction);

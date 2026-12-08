@@ -1,12 +1,17 @@
 using IntraNova.Auth;
 using IntraNova.Common.Application;
 using IntraNova.Messaging;
+using IntraNova.Notifications;
 using MassTransit;
 using Npgsql;
-using NotificationService.Consumers;
+using NotificationService.Realtime;
 
 namespace NotificationService;
 
+/// <summary>
+/// Real-time notification delivery: a SignalR hub pushes notifications to browsers as soon as
+/// WorkerService announces them, and a REST API returns the notification feed and marks it read.
+/// </summary>
 public static class Program
 {
     public static void Main(string[] args)
@@ -27,23 +32,25 @@ public static class Program
 
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
         builder.Services.AddSingleton<NotificationStore>();
-        // Registered before MassTransit so the schema exists before consumers start.
         builder.Services.AddHostedService<NotificationSchemaInitializer>();
         builder.Services.AddHealthChecks().AddCheck<NotificationDatabaseHealthCheck>("notification-postgres", tags: ["ready"]);
+        builder.Services.AddSignalR();
 
         builder.Services.AddRabbitMqMessaging(builder.Configuration, bus =>
         {
-            bus.AddConsumer<TicketCreatedConsumer>()
-                .Endpoint(endpoint => endpoint.Name = "notification-ticket-created");
-            bus.AddConsumer<TicketStatusChangedConsumer>()
-                .Endpoint(endpoint => endpoint.Name = "notification-ticket-status-changed");
-            bus.AddConsumer<TicketOverdueConsumer>()
-                .Endpoint(endpoint => endpoint.Name = "notification-ticket-overdue");
+            // A temporary, per-instance queue: every replica gets every notification for its own connections.
+            bus.AddConsumer<NotificationCreatedConsumer>().Endpoint(endpoint =>
+            {
+                endpoint.Name = "realtime-notifications";
+                endpoint.InstanceId = "-" + Environment.MachineName;
+                endpoint.Temporary = true;
+            });
         });
 
         var app = builder.Build();
         WebApplicationDefaults.ConfigureApplication(app, useAuthentication: true);
         NotificationEndpoints.Map(app);
+        app.MapHub<NotificationsHub>(NotificationsHub.Path);
 
         return app;
     }

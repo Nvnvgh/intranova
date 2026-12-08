@@ -42,6 +42,7 @@ public static class ObservabilityExtensions
             .WithTracing(tracing =>
             {
                 tracing
+                    .SetSampler(new SkipOrphanClientSpansSampler())
                     .AddSource(ActivitySource.Name, "MassTransit", "Npgsql")
                     .AddAspNetCoreInstrumentation(options =>
                         options.Filter = context => !Application.WebApplicationDefaults.IsInfrastructurePath(context.Request.Path))
@@ -52,4 +53,20 @@ public static class ObservabilityExtensions
                 }
             });
     }
+}
+
+/// <summary>
+/// Drops database and HTTP client spans that have no parent: background polls (outbox claims, lease checks,
+/// health probes) would otherwise create thousands of one-span traces. Client calls made while handling a
+/// request, a message or a job keep their parent and are recorded.
+/// </summary>
+internal sealed class SkipOrphanClientSpansSampler : Sampler
+{
+    private static readonly SamplingResult Drop = new(SamplingDecision.Drop);
+    private static readonly SamplingResult Record = new(SamplingDecision.RecordAndSample);
+
+    public override SamplingResult ShouldSample(in SamplingParameters samplingParameters) =>
+        samplingParameters.ParentContext.TraceId == default && samplingParameters.Kind == ActivityKind.Client
+            ? Drop
+            : Record;
 }

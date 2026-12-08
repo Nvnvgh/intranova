@@ -41,9 +41,9 @@ public static class Program
 
         builder.Services.AddRabbitMqMessaging(builder.Configuration, startBusEndpoint: true);
 
-        // Background workers start after the schema initializer has finished.
+        // The transactional outbox publisher starts after the schema initializer has finished.
+        // Deadline checks and event processing run in WorkerService.
         builder.Services.AddHostedService<OutboxPublisher>();
-        builder.Services.AddHostedService<SlaMonitor>();
 
         var app = builder.Build();
         WebApplicationDefaults.ConfigureApplication(app, useAuthentication: true);

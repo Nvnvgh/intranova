@@ -8,6 +8,7 @@ $script:Services = [ordered]@{
     'chat-service' = 'ChatService'
     'knowledge-service' = 'KnowledgeService'
     'notification-service' = 'NotificationService'
+    'worker-service' = 'WorkerService'
 }
 # The React frontend has its own Dockerfile in front/ and serves as the API gateway.
 $script:FrontendImage = 'frontend'

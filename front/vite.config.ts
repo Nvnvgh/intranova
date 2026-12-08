@@ -22,6 +22,12 @@ export default defineConfig(({ mode }) => {
           env.INTRANOVA_SUPPORT_URL || 'http://127.0.0.1:8082',
         '^/api/notifications(?:[/?]|$)':
           env.INTRANOVA_NOTIFICATION_URL || 'http://127.0.0.1:8083',
+        '^/api/jobs(?:[/?]|$)':
+          env.INTRANOVA_WORKER_URL || 'http://127.0.0.1:8084',
+        '/hubs': {
+          target: env.INTRANOVA_NOTIFICATION_URL || 'http://127.0.0.1:8083',
+          ws: true,
+        },
       },
     },
   };

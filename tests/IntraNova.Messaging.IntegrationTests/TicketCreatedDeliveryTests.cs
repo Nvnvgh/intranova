@@ -2,7 +2,7 @@ using IntraNova.Messaging;
 using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
-using NotificationProgram = NotificationService.Program;
+using WorkerProgram = WorkerService.Program;
 using SupportProgram = SupportService.Program;
 
 namespace IntraNova.Messaging.IntegrationTests;
@@ -10,14 +10,14 @@ namespace IntraNova.Messaging.IntegrationTests;
 public sealed class TicketCreatedDeliveryTests
 {
     [Test]
-    public async Task TicketCreatedPublishedBySupportReachesNotificationConsumer()
+    public async Task TicketCreatedPublishedBySupportReachesWorkerConsumer()
     {
         var settings = IntegrationTestHost.ReadSettings();
         var message = new TicketCreated(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
         var observer = new TicketCreatedObserver(message.EventId);
 
-        await using var notification = NotificationProgram.BuildApplication(
-            IntegrationTestHost.CreateBuilder(typeof(NotificationProgram), settings)
+        await using var notification = WorkerProgram.BuildApplication(
+            IntegrationTestHost.CreateBuilder(typeof(WorkerProgram), settings)
         );
         using var observerHandle = notification.Services.GetRequiredService<IBus>().ConnectConsumeObserver(observer);
         await using var support = SupportProgram.BuildApplication(
@@ -27,7 +27,7 @@ public sealed class TicketCreatedDeliveryTests
 
         try
         {
-            // Wait for the Notification receive endpoint to bind its queue before publishing.
+            // Wait for the Worker receive endpoint to bind its queue before publishing.
             await notification.StartAsync(timeout.Token);
             await support.StartAsync(timeout.Token);
 

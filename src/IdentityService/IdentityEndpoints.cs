@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using IntraNova.Auth;
+using IntraNova.Common.Application;
 
 namespace IdentityService;
 
@@ -7,11 +8,11 @@ internal static class IdentityEndpoints
 {
     public static void Map(WebApplication app)
     {
-        app.MapPost("/api/auth/register", RegisterAsync).AllowAnonymous()
+        app.MapPost("/api/auth/register", RegisterAsync).AllowAnonymous().RequireRateLimiting(RateLimitingDefaults.AuthPolicy)
             .Produces<IdentityAccount>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status409Conflict);
-        app.MapPost("/api/auth/login", LoginAsync).AllowAnonymous()
+        app.MapPost("/api/auth/login", LoginAsync).AllowAnonymous().RequireRateLimiting(RateLimitingDefaults.AuthPolicy)
             .Produces<LoginResponse>()
             .ProducesProblem(StatusCodes.Status401Unauthorized);
         app.MapGet("/api/users/me", GetCurrentAccountAsync).RequireAuthorization()

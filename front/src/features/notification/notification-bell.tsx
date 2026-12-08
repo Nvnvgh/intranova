@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
 import NotificationsNoneRounded from '@mui/icons-material/NotificationsNoneRounded';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
@@ -22,7 +23,9 @@ type NotificationItem = {
 
 type NotificationFeed = { items: NotificationItem[]; unreadCount: number };
 
-const pollInterval = 15_000;
+// SignalR pushes new notifications immediately; polling only covers a lost connection.
+const pollInterval = 60_000;
+const hubPath = `${import.meta.env.VITE_HUB_URL?.trim() || ''}/hubs/notifications`;
 const timeFormatter = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 
 function headers(accessToken: string) {
@@ -63,6 +66,29 @@ export function NotificationBell({ accessToken, onActivity, onOpenTicket }: Noti
     return () => window.clearInterval(timer);
   }, [load]);
 
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    const connection = new HubConnectionBuilder()
+      .withUrl(hubPath, { accessTokenFactory: () => accessToken })
+      .withAutomaticReconnect()
+      .configureLogging(LogLevel.Warning)
+      .build();
+    connection.on('notification', () => void load());
+    connection.onreconnected(() => {
+      setLive(true);
+      void load();
+    });
+    connection.onreconnecting(() => setLive(false));
+    connection.onclose(() => setLive(false));
+    connection
+      .start()
+      .then(() => setLive(connection.state === HubConnectionState.Connected))
+      .catch(() => setLive(false));
+    return () => {
+      void connection.stop();
+    };
+  }, [accessToken, load]);
+
   async function markAllRead() {
     await apiClient.create('/notifications/read-all', undefined, headers(accessToken)).catch(() => undefined);
     void load();
@@ -79,7 +105,11 @@ export function NotificationBell({ accessToken, onActivity, onOpenTicket }: Noti
 
   return (
     <>
-      <IconButton aria-label={`Уведомления: ${feed.unreadCount} непрочитанных`} onClick={(event) => setAnchor(event.currentTarget)}>
+      <IconButton
+        aria-label={`Уведомления: ${feed.unreadCount} непрочитанных`}
+        title={live ? 'Уведомления приходят в реальном времени' : 'Нет соединения в реальном времени, уведомления обновляются раз в минуту'}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      >
         <Badge color="error" badgeContent={feed.unreadCount} max={99}>
           <NotificationsNoneRounded />
         </Badge>

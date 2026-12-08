@@ -167,6 +167,8 @@ jobs:
             image: knowledge-service
           - service: NotificationService
             image: notification-service
+          - service: WorkerService
+            image: worker-service
           - service: ''
             image: frontend
             context: front
@@ -223,6 +225,8 @@ jobs:
             image: knowledge-service
           - service: NotificationService
             image: notification-service
+          - service: WorkerService
+            image: worker-service
           - service: ''
             image: frontend
             context: front

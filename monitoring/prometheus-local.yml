@@ -10,3 +10,5 @@ scrape_configs:
         labels: { service: support-service }
       - targets: ['host.docker.internal:8083']
         labels: { service: notification-service }
+      - targets: ['host.docker.internal:8084']
+        labels: { service: worker-service }

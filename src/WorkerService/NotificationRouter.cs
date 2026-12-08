@@ -1,9 +1,7 @@
 using IntraNova.Messaging;
+using IntraNova.Notifications;
 
-namespace NotificationService;
-
-/// <summary>A notification for one user (RecipientId) or for everyone with a role (RecipientRole).</summary>
-public sealed record NotificationDraft(Guid? RecipientId, string? RecipientRole, string Kind, Guid TicketId, string Message);
+namespace WorkerService;
 
 /// <summary>Decides who is told about each ticket event. Pure, so the rules are unit-tested.</summary>
 public static class NotificationRouter

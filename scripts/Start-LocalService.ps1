@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Identity', 'Support', 'Notification')]
+    [ValidateSet('Identity', 'Support', 'Notification', 'Worker')]
     [string] $Service,
     [string] $SecretsFile,
     [switch] $BootstrapOperator,
@@ -30,7 +30,7 @@ if (-not $PSBoundParameters.ContainsKey('PostgresPort') -and (Get-Command 'docke
 }
 
 $serviceProject = "${Service}Service"
-$port = @{ Identity = 8081; Support = 8082; Notification = 8083 }[$Service]
+$port = @{ Identity = 8081; Support = 8082; Notification = 8083; Worker = 8084 }[$Service]
 $settings = @{
     ASPNETCORE_ENVIRONMENT = 'Development'
     DOTNET_ENVIRONMENT = 'Development'

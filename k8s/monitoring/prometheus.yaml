@@ -17,12 +17,18 @@ data:
               - identity-service.intranova.svc.cluster.local:80
               - support-service.intranova.svc.cluster.local:80
               - notification-service.intranova.svc.cluster.local:80
+              - worker-service.intranova.svc.cluster.local:80
               - chat-service.intranova.svc.cluster.local:80
               - knowledge-service.intranova.svc.cluster.local:80
         relabel_configs:
           - source_labels: [__address__]
             regex: '([a-z-]+)\..*'
             target_label: service
+      # Queue lengths and consumers per queue from the rabbitmq_prometheus plugin.
+      - job_name: rabbitmq
+        metrics_path: /metrics/per-object
+        static_configs:
+          - targets: [rabbitmq.intranova.svc.cluster.local:15692]
   alerts.yml: |
     groups:
       - name: intranova
@@ -37,6 +43,26 @@ data:
             for: 5m
             labels: { severity: warning }
             annotations: { summary: "SupportService cannot deliver events to RabbitMQ" }
+          - alert: QueueBacklog
+            expr: max by (queue) (rabbitmq_queue_messages_ready) > 100
+            for: 5m
+            labels: { severity: warning }
+            annotations: { summary: "RabbitMQ queue {{ $labels.queue }} is not being drained" }
+          - alert: DeadLetters
+            expr: max by (queue) (rabbitmq_queue_messages{queue=~".*_error"}) > 0
+            for: 1m
+            labels: { severity: warning }
+            annotations: { summary: "Messages failed processing and are in {{ $labels.queue }}" }
+          - alert: OutboxDeadMessages
+            expr: intranova_outbox_dead_messages > 0
+            for: 1m
+            labels: { severity: warning }
+            annotations: { summary: "Outbox events exhausted their attempts" }
+          - alert: JobFailing
+            expr: increase(intranova_job_runs_total{result="error"}[10m]) > 2
+            for: 1m
+            labels: { severity: warning }
+            annotations: { summary: "Worker job {{ $labels.task }} keeps failing" }
           - alert: HighErrorRate
             expr: sum(rate(http_requests_received_total{code=~"5.."}[5m])) by (service) > 0.1
             for: 5m

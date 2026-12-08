@@ -45,6 +45,8 @@ foreach ($service in $images) {
 }
 if ($WithMonitoring) {
     Invoke-Checked 'kubectl' @('--context', $Context, 'apply', '-k', "$script:RepositoryRoot/k8s/monitoring")
+    # Prometheus reads its configuration (targets, alert rules) only at start-up.
+    Invoke-Checked 'kubectl' @('--context', $Context, '-n', 'intranova-monitoring', 'rollout', 'restart', 'deployment/prometheus')
     foreach ($workload in @('deployment/prometheus', 'deployment/jaeger', 'statefulset/elasticsearch', 'deployment/kibana', 'daemonset/filebeat')) {
         Invoke-Checked 'kubectl' @('--context', $Context, '-n', 'intranova-monitoring', 'rollout', 'status', $workload, '--timeout=600s')
     }

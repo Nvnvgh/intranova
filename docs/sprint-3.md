@@ -61,19 +61,22 @@
 
 В IdentityService добавлены эндпоинты для операторов: `GET /api/users?role=Operator` (выбор исполнителя), `GET /api/users/{id}` и `POST /api/users/operators` (оператор добавляет коллегу в команду поддержки).
 
-NotificationService: `GET /api/notifications`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all`.
+NotificationService: SignalR-хаб `/hubs/notifications` (сообщение `notification`), `GET /api/notifications`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all`.
+
+WorkerService: `GET /api/jobs` — состояние периодических задач (только для операторов).
 
 ## События и надёжная доставка
 
 ```text
 SupportService ──(одна транзакция)──▶ tickets + ticket_history + outbox_messages
       │
-      └─ OutboxPublisher (BackgroundService, FOR UPDATE SKIP LOCKED, повторы 2с…5мин)
+      └─ OutboxPublisher (lease 30 с, повторы 2с…5мин, после 10 попыток — Dead)
               │ MessageId = EventId
               ▼
-          RabbitMQ ──▶ NotificationService
+          RabbitMQ ──▶ WorkerService
                          ├─ UseMessageRetry: 5 попыток с экспоненциальной задержкой, затем очередь _error
-                         └─ processed_events: повторная доставка того же EventId игнорируется
+                         ├─ processed_events: повторная доставка того же EventId игнорируется
+                         └─ NotificationCreated ──▶ RabbitMQ ──▶ NotificationService ──SignalR──▶ браузер
 ```
 
 | Событие | Когда | Кого уведомляет |
@@ -103,6 +106,8 @@ dotnet test tests/IntraNova.UnitTests --settings tests/IntraNova.UnitTests/cover
 
 ## Не входит в релиз
 
-- Чаты (SignalR), база знаний, планирование задач — исключены из объёма решением команды.
-- Уведомления в интерфейсе обновляются опросом раз в 15 секунд, без push по WebSocket.
+- Чаты, база знаний, планирование задач — исключены из объёма решением команды.
+- Уведомления приходят через SignalR; если соединение потеряно, интерфейс раз в минуту запрашивает ленту сам.
+
+Соответствие всем требованиям курса — в [отчёте](report.md).
 - Elasticsearch в minikube работает без аутентификации и доступен только внутри кластера; для продуктивной среды нужно включить `xpack.security`.

@@ -1,6 +1,6 @@
 using IdentityService;
 using IntraNova.Messaging;
-using NotificationService;
+using WorkerService;
 using NUnit.Framework;
 
 namespace IntraNova.UnitTests;

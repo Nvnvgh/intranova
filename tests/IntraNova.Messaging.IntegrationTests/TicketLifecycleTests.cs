@@ -2,16 +2,19 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Threading.Channels;
+using Microsoft.AspNetCore.SignalR.Client;
 using Npgsql;
 using NUnit.Framework;
 using IdentityProgram = IdentityService.Program;
 using NotificationProgram = NotificationService.Program;
 using SupportProgram = SupportService.Program;
+using WorkerProgram = WorkerService.Program;
 
 namespace IntraNova.Messaging.IntegrationTests;
 
 /// <summary>
-/// End-to-end helpdesk scenario across IdentityService, SupportService, RabbitMQ and NotificationService:
+/// End-to-end helpdesk scenario across IdentityService, SupportService, RabbitMQ, WorkerService and NotificationService (SignalR):
 /// priorities and deadlines, assignment to a chosen operator, the full status cycle, comments, history,
 /// idempotent creation, overdue detection and notifications delivered through the outbox.
 /// </summary>
@@ -40,10 +43,17 @@ public sealed class TicketLifecycleTests
         var supportSettings = new Dictionary<string, string?>(settings, StringComparer.OrdinalIgnoreCase)
         {
             ["Services:IdentityUrl"] = identity.Client.BaseAddress!.ToString(),
-            ["Support:SlaCheckIntervalSeconds"] = "1",
         };
         await using var support = await RunningHttpApplication.StartAsync(SupportProgram.BuildApplication(
             IntegrationTestHost.CreateBuilder(typeof(SupportProgram), supportSettings)), ct);
+
+        // The worker starts after SupportService has created the tickets and outbox tables it reads.
+        var workerSettings = new Dictionary<string, string?>(settings, StringComparer.OrdinalIgnoreCase)
+        {
+            ["Worker:SlaCheckIntervalSeconds"] = "1",
+        };
+        await using var worker = await RunningHttpApplication.StartAsync(WorkerProgram.BuildApplication(
+            IntegrationTestHost.CreateBuilder(typeof(WorkerProgram), workerSettings)), ct);
 
         // Accounts: the bootstrap operator adds a colleague; an employee registers.
         var dispatcher = await LoginAsync(identity.Client, dispatcherCredentials, ct);
@@ -82,7 +92,7 @@ public sealed class TicketLifecycleTests
         Assert.That(ticket.IsOverdue, Is.False);
         Assert.That(ticket.AuthorName, Is.EqualTo(employeeCredentials.Username));
 
-        // Operators are told about the new ticket through the outbox, RabbitMQ and NotificationService.
+        // Operators are told about the new ticket through the outbox, RabbitMQ, WorkerService and NotificationService.
         await WaitForNotificationAsync(notification.Client, engineer.AccessToken, "TicketCreated", ticket.Id, ct);
 
         // Assignment: only to an existing operator.
@@ -90,8 +100,44 @@ public sealed class TicketLifecycleTests
         Assert.That(await StatusAsync(support.Client, HttpMethod.Post, $"{ticketPath}/assign", dispatcher.AccessToken,
                 new { assigneeId = employee.User.Id }, ct),
             Is.EqualTo(HttpStatusCode.BadRequest));
-        var assigned = await ReadAsync<TicketPayload>(support.Client, HttpMethod.Post, $"{ticketPath}/assign", dispatcher.AccessToken,
-            new { assigneeId = engineer.User.Id }, HttpStatusCode.OK, ct);
+
+        // The engineer is connected to the SignalR hub and gets the assignment pushed in real time,
+        // carrying the correlation id of the HTTP request that caused it.
+        var pushes = Channel.CreateUnbounded<RealtimePayload>();
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(new Uri(notification.Client.BaseAddress!, "hubs/notifications"),
+                options => options.AccessTokenProvider = () => Task.FromResult<string?>(engineer.AccessToken))
+            .Build();
+        hub.On<RealtimePayload>("notification", payload => pushes.Writer.TryWrite(payload));
+        await hub.StartAsync(ct);
+
+        var correlationId = Guid.NewGuid();
+        using var assignRequest = new HttpRequestMessage(HttpMethod.Post, new Uri($"{ticketPath}/assign", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { assigneeId = engineer.User.Id })
+        };
+        assignRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", dispatcher.AccessToken);
+        assignRequest.Headers.Add("X-Correlation-Id", correlationId.ToString());
+        using var assignResponse = await support.Client.SendAsync(assignRequest, ct);
+        Assert.That(assignResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(assignResponse.Headers.GetValues("X-Correlation-Id").Single(), Is.EqualTo(correlationId.ToString()));
+        var assigned = await assignResponse.Content.ReadFromJsonAsync<TicketPayload>(ct)
+            ?? throw new InvalidOperationException("Empty assignment response.");
+
+        using (var pushTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            pushTimeout.CancelAfter(TimeSpan.FromSeconds(45));
+            RealtimePayload push;
+            do
+            {
+                push = await pushes.Reader.ReadAsync(pushTimeout.Token);
+            }
+            while (push.Kind != "TicketAssign" || push.TicketId != ticket.Id);
+
+            Assert.That(push.CorrelationId, Is.EqualTo(correlationId), "The correlation id must travel HTTP → outbox → RabbitMQ → Worker → SignalR.");
+            Assert.That(push.TraceId, Is.Not.Null.And.Not.Empty);
+        }
+
         Assert.That(assigned.Status, Is.EqualTo("InProgress"));
         Assert.That(assigned.AssigneeId, Is.EqualTo(engineer.User.Id));
         Assert.That(assigned.AssigneeName, Is.EqualTo(engineerCredentials.Username));
@@ -273,4 +319,6 @@ public sealed class TicketLifecycleTests
     private sealed record NotificationItem(Guid Id, string Kind, Guid TicketId, string Message, bool IsRead);
 
     private sealed record NotificationFeed(NotificationItem[] Items, int UnreadCount);
+
+    private sealed record RealtimePayload(Guid Id, string Kind, Guid TicketId, string Message, string? TraceId, Guid? CorrelationId);
 }
