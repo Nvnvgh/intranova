@@ -10,5 +10,8 @@ try {
         Invoke-Checked 'docker' @('build', '--build-arg', "SERVICE_NAME=$($service.Value)", '-t', $image, '.')
         Invoke-Checked 'minikube' @('-p', $Profile, 'image', 'load', $image)
     }
+    $frontend = "intranova/${script:FrontendImage}:dev"
+    Invoke-Checked 'docker' @('build', '-t', $frontend, 'front')
+    Invoke-Checked 'minikube' @('-p', $Profile, 'image', 'load', $frontend)
 }
 finally { Pop-Location }

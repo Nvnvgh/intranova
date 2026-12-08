@@ -10,3 +10,14 @@ data:
   RabbitMq__Host: rabbitmq
   RabbitMq__Port: "5672"
   RabbitMq__VirtualHost: /
+  # Support checks assignees in IdentityService.
+  Services__IdentityUrl: http://identity-service
+  # Feature flags (see src/Shared/Application/FeatureFlags.cs).
+  Features__RateLimiting: "true"
+  Features__RealtimeNotifications: "true"
+  Features__SlaMonitor: "true"
+  RateLimiting__PermitsPerMinute: "600"
+  RateLimiting__AuthPermitsPerMinute: "20"
+  Worker__SlaCheckIntervalSeconds: "30"
+  # Traces go to Jaeger from k8s/monitoring; without it the exporter just drops spans.
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger.intranova-monitoring.svc.cluster.local:4317

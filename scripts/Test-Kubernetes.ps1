@@ -13,7 +13,7 @@ Assert-KubernetesContext $Context
 $kubectlCommand = Get-Command kubectl -CommandType Application -ErrorAction Stop | Select-Object -First 1
 $kubectlPath = $kubectlCommand.Source
 $namespace = 'intranova'
-$expectedNames = @($script:Services.Keys) + @('postgres', 'rabbitmq')
+$expectedNames = @($script:Services.Keys) + @($script:FrontendImage, 'postgres', 'rabbitmq')
 
 $podsJson = & kubectl --context $Context -n $namespace get pods -l app.kubernetes.io/part-of=intranova -o json
 if ($LASTEXITCODE -ne 0) { throw 'Could not read application and infrastructure pod status.' }
@@ -33,7 +33,7 @@ foreach ($name in $expectedNames) {
         throw "Pod '$($pod.metadata.name)' is not Running and Ready."
     }
 }
-Write-Host 'OK: all seven application and infrastructure pods are Ready.'
+Write-Host "OK: all $($expectedNames.Count) application and infrastructure pods are Ready."
 
 $claimsJson = & kubectl --context $Context -n $namespace get pvc data-postgres-0 data-rabbitmq-0 -o json
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the PostgreSQL and RabbitMQ volume claims.' }
@@ -43,8 +43,13 @@ if ($claims.Count -ne 2 -or @($claims | Where-Object { $_.status.phase -ne 'Boun
 }
 Write-Host 'OK: both persistent volume claims are Bound.'
 
+# Services answer their health endpoints; the frontend gateway also routes /api/tickets to
+# SupportService, which rejects the anonymous request with 401.
+$checks = [ordered]@{}
+foreach ($service in $script:Services.Keys) { $checks[$service] = [ordered]@{ '/health/live' = 200; '/health/ready' = 200 } }
+$checks[$script:FrontendImage] = [ordered]@{ '/healthz' = 200; '/api/tickets' = 401 }
 $portOffset = 0
-foreach ($service in $script:Services.Keys) {
+foreach ($service in $checks.Keys) {
     $port = $BasePort + $portOffset
     $portOffset++
     $forward = $null
@@ -71,9 +76,18 @@ foreach ($service in $script:Services.Keys) {
                 continue
             }
             try {
-                $live = Invoke-WebRequest -Uri "http://127.0.0.1:$port/health/live" -UseBasicParsing -TimeoutSec 2
-                $ready = Invoke-WebRequest -Uri "http://127.0.0.1:$port/health/ready" -UseBasicParsing -TimeoutSec 2
-                if ([int] $live.StatusCode -eq 200 -and [int] $ready.StatusCode -eq 200) {
+                $passed = 0
+                foreach ($path in $checks[$service].Keys) {
+                    $status = 0
+                    try {
+                        $status = [int] (Invoke-WebRequest -Uri "http://127.0.0.1:$port$path" -UseBasicParsing -TimeoutSec 2).StatusCode
+                    }
+                    catch {
+                        if ($null -ne $_.Exception.Response) { $status = [int] $_.Exception.Response.StatusCode }
+                    }
+                    if ($status -eq $checks[$service][$path]) { $passed++ }
+                }
+                if ($passed -eq $checks[$service].Count) {
                     $healthy = $true
                     break
                 }
@@ -85,7 +99,7 @@ foreach ($service in $script:Services.Keys) {
             Start-Sleep -Milliseconds 500
         } while ([DateTime]::UtcNow -lt $deadline)
         if (-not $healthy) { throw "Health checks for '$service' did not succeed within 30 seconds." }
-        Write-Host "OK: $service /health/live and /health/ready returned HTTP 200."
+        Write-Host "OK: $service $(@($checks[$service].Keys) -join ', ') answered as expected."
     }
     finally {
         if ($null -ne $forward) {

@@ -8,7 +8,10 @@ $script:Services = [ordered]@{
     'chat-service' = 'ChatService'
     'knowledge-service' = 'KnowledgeService'
     'notification-service' = 'NotificationService'
+    'worker-service' = 'WorkerService'
 }
+# The React frontend has its own Dockerfile in front/ and serves as the API gateway.
+$script:FrontendImage = 'frontend'
 $script:SecretKeys = @('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD', 'RABBITMQ_USERNAME', 'RABBITMQ_PASSWORD', 'JWT_SIGNING_KEY')
 
 function Assert-Command([string] $Name) {
@@ -82,6 +85,13 @@ function Read-IntraNovaSecrets([string] $Path, [switch] $FromEnvironment) {
 
 function ConvertTo-Base64([string] $Value) {
     return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Value))
+}
+
+function New-PostgresConnectionString([hashtable] $Values, [string] $Server, [int] $Port = 5432) {
+    $parts = foreach ($key in @('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD')) {
+        '"' + $Values[$key].Replace('"', '""') + '"'
+    }
+    return 'Host={0};Port={1};Database={2};Username={3};Password={4}' -f $Server, $Port, $parts[0], $parts[1], $parts[2]
 }
 
 function New-SecretObject([string] $Name, [hashtable] $Values, [string] $Type = 'Opaque') {

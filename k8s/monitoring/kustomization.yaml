@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Observability stack for local minikube: Prometheus (metrics), Jaeger (traces),
+# Elasticsearch + Filebeat + Kibana (JSON logs). Deploy with Deploy-Kubernetes.ps1 -WithMonitoring.
+namespace: intranova-monitoring
+resources:
+  - namespace.yaml
+  - prometheus.yaml
+  - jaeger.yaml
+  - elasticsearch.yaml
+  - kibana.yaml
+  - filebeat.yaml

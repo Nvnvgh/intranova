@@ -5,7 +5,7 @@ WORKDIR /src
 
 ARG SERVICE_NAME
 RUN case "$SERVICE_NAME" in \
-    IdentityService|SupportService|ChatService|KnowledgeService|NotificationService) ;; \
+    IdentityService|SupportService|ChatService|KnowledgeService|NotificationService|WorkerService) ;; \
     *) echo "SERVICE_NAME must identify an IntraNova service." >&2; exit 1 ;; \
     esac
 

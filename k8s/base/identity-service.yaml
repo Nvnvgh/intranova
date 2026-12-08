@@ -40,6 +40,9 @@ spec:
                 name: intranova-config
             - secretRef:
                 name: intranova-app
+            - secretRef:
+                name: intranova-bootstrap-operator
+                optional: true
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
