@@ -1,70 +1,51 @@
 # IntraNova
 
-Корпоративная платформа техподдержки: сотрудники создают обращения, операторы назначают исполнителей и решают заявки в установленные сроки, уведомления приходят в реальном времени. Требования — в [паспорте проекта](passport.md), соответствие требованиям курса — в [отчёте](docs/report.md).
+IntraNova — корпоративная система техподдержки. Сотрудники создают заявки, обсуждают их с операторами и подтверждают решение или возвращают заявку в работу. Операторы видят общую очередь, назначают исполнителей, меняют приоритеты и сроки. Уведомления об изменениях приходят в реальном времени.
 
-## Сервисы
+Сервисы работают на ASP.NET Core (.NET 8), хранят данные в PostgreSQL и обмениваются событиями через RabbitMQ. Веб-интерфейс написан на React.
 
-| Сервис | Роль | Назначение |
+## API
+
+При локальном запуске Vite проксирует запросы с `http://127.0.0.1:5173` в нужный сервис. Чтобы отправить запрос напрямую, откройте Swagger по ссылке в названии сервиса.
+
+| Сервис | Основные маршруты | Назначение |
 | --- | --- | --- |
-| `IdentityService` | WebAPI | регистрация, вход (JWT), роли `Employee` и `Operator`, справочник операторов |
-| `SupportService` | WebAPI | заявки: приоритеты и сроки, назначение, статусы, история, комментарии; публикация событий через transactional outbox |
-| `WorkerService` | Worker | обработка событий из RabbitMQ (идемпотентно), периодические задачи с lease-блокировками, метрики очередей задач |
-| `NotificationService` | SignalR | хаб `/hubs/notifications` для уведомлений в реальном времени и REST-лента уведомлений |
-| `ChatService`, `KnowledgeService` | — | заготовки для следующих релизов (health, metrics) |
-| `front` | шлюз | React + MUI; в Kubernetes — nginx, который отдаёт интерфейс и проксирует `/api` и `/hubs` |
+| [Identity](http://127.0.0.1:8081/swagger) | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/users/me` | Регистрация сотрудника, вход и получение профиля |
+| [Support](http://127.0.0.1:8082/swagger) | `POST /api/tickets`, `GET /api/tickets`, `GET /api/tickets/{id}` | Создание заявки, список и карточка заявки |
+| [Support](http://127.0.0.1:8082/swagger) | `POST /api/tickets/{id}/assign`, `PATCH /api/tickets/{id}/status`, `PATCH /api/tickets/{id}/deadline` | Назначение исполнителя, изменение статуса, приоритета и срока |
+| [Notification](http://127.0.0.1:8083/swagger) | `GET /api/notifications`, `POST /api/notifications/{id}/read` | Лента уведомлений и отметка о прочтении |
+| [Worker](http://127.0.0.1:8084/swagger) | `GET /api/jobs` | Состояние фоновых задач для операторов |
 
-Общие библиотеки: `src/Shared` (логи, трассировки, метрики, correlationId, feature flags, rate limiting, обработка ошибок), `src/Auth` (JWT), `src/Messaging` (контракты событий, MassTransit), `src/Notifications` (хранилище уведомлений).
+Для регистрации и входа передайте в JSON поля `username` и `password`. Для защищённых запросов возьмите `accessToken` из ответа на вход и передайте его в заголовке `Authorization: Bearer <accessToken>`. Уведомления в реальном времени доступны через SignalR по пути `/hubs/notifications`.
 
-Стек: .NET 8, ASP.NET Core, PostgreSQL, RabbitMQ + MassTransit, SignalR, Serilog, Prometheus, OpenTelemetry + Jaeger, ELK, Docker, Kubernetes (minikube), GitHub Actions.
+## Локальный запуск
 
-## Очереди RabbitMQ
+Понадобятся PowerShell 7, Docker Desktop в режиме Linux-контейнеров, .NET 8 SDK и Node.js 24 с npm. Запустите Docker Desktop и выполняйте команды из корня репозитория.
 
-MassTransit создаёт для каждого типа сообщения fanout-exchange `IntraNova.Messaging:<Тип>`. Очереди consumer'ов привязаны к нему через одноимённый exchange.
+1. Создайте файл с локальными паролями и ключом JWT, затем запустите PostgreSQL и RabbitMQ. Скрипт сохраняет существующий `local.env` без изменений.
 
-| Сообщение | Кто публикует | Exchange | Очередь (consumer) |
-| --- | --- | --- | --- |
-| `TicketCreated` | SupportService (outbox) | `IntraNova.Messaging:TicketCreated` | `notification-ticket-created` (WorkerService) |
-| `TicketStatusChanged` | SupportService (outbox) | `IntraNova.Messaging:TicketStatusChanged` | `notification-ticket-status-changed` (WorkerService) |
-| `TicketOverdue` | WorkerService (задача `sla-monitor`) | `IntraNova.Messaging:TicketOverdue` | `notification-ticket-overdue` (WorkerService) |
-| `NotificationCreated` | WorkerService (после сохранения уведомления) | `IntraNova.Messaging:NotificationCreated` | `realtime-notifications-<под>` — временная очередь у каждой реплики NotificationService, чтобы каждая получала все уведомления для своих SignalR-подключений |
+   ```powershell
+   .\scripts\New-LocalSecrets.ps1
+   docker compose --env-file ..\.intranova-secrets\local.env up -d --wait postgres rabbitmq
+   ```
 
-```text
-SupportService ─outbox─► [TicketCreated / TicketStatusChanged] ─► notification-ticket-* ─► WorkerService
-WorkerService (sla-monitor) ─► [TicketOverdue] ─► notification-ticket-overdue ─► WorkerService
-WorkerService ─► [NotificationCreated] ─► realtime-notifications-<реплика> ─► NotificationService ─SignalR─► браузер
-```
-## Документация
+2. Запустите каждый сервис в отдельном окне PowerShell. При первом запуске Identity задайте логин оператора (3–50 латинских букв, цифр, точек, дефисов или подчёркиваний) и пароль длиной 12–128 символов. При следующих запусках уберите флаг `-BootstrapOperator`.
 
-- [Отчёт: требования, БД и индексы, очереди, телеметрия, CI/CD](docs/report.md)
-- [Инструкция по деплою](docs/deploy.md)
-- [Развёртывание в minikube: подробности](docs/kubernetes.md)
-- [Мониторинг](docs/monitoring.md)
-- [RabbitMQ и интеграционные тесты](docs/rabbitmq.md)
-- [Спринт 3: функциональность и API техподдержки](docs/sprint-3.md)
+   ```powershell
+   .\scripts\Start-LocalService.ps1 -Service Identity -BootstrapOperator
+   .\scripts\Start-LocalService.ps1 -Service Support
+   .\scripts\Start-LocalService.ps1 -Service Notification
+   .\scripts\Start-LocalService.ps1 -Service Worker
+   ```
 
-## Быстрый старт в Kubernetes
+3. В ещё одном окне запустите веб-интерфейс.
 
-```powershell
-.\scripts\Start-Minikube.ps1 -MemoryMb 6656 -Cpus 6
-.\scripts\New-LocalSecrets.ps1
-.\scripts\Set-KubernetesSecrets.ps1
-.\scripts\Build-LocalImages.ps1
-.\scripts\Deploy-Kubernetes.ps1 -WithMonitoring
-.\scripts\Test-Kubernetes.ps1
-kubectl --context intranova -n intranova port-forward service/frontend 8080:80
-```
+   ```powershell
+   Set-Location front
+   npm ci
+   npm run dev
+   ```
 
-Приложение откроется на [http://localhost:8080](http://localhost:8080). Как создать первого оператора, описано в [инструкции по деплою](docs/deploy.md#3-секреты).
+4. Откройте [IntraNova](http://127.0.0.1:5173). Зарегистрируйтесь как сотрудник, чтобы создать заявку, или войдите под учётной записью оператора, чтобы взять её в работу.
 
-## Локальный запуск без Kubernetes
-
-```powershell
-docker compose --env-file ..\.intranova-secrets\local.env up -d --wait postgres rabbitmq
-.\scripts\Start-LocalService.ps1 -Service Identity -BootstrapOperator   # порт 8081
-.\scripts\Start-LocalService.ps1 -Service Support                       # 8082
-.\scripts\Start-LocalService.ps1 -Service Notification                  # 8083
-.\scripts\Start-LocalService.ps1 -Service Worker                        # 8084
-cd front; npm ci; npm run dev                                           # http://127.0.0.1:5173
-```
-
-Каждый сервис запускайте в отдельном терминале.
+Для запуска в Kubernetes воспользуйтесь [инструкцией по развёртыванию в minikube](docs/deploy.md#локальный-деплой).
